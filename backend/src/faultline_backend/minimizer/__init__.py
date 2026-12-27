@@ -76,6 +76,8 @@ class Reduction:
     source_oracle: dict
     minimized: Variant
     mock_minimality_proven: bool | None
+    stop_reason: str = "unknown"
+    budget_exhausted: bool = False
 
     def export(self, *, exported_at_iso, secret_values=()):
         return sanitize_payload({
@@ -318,11 +320,29 @@ def minimize(original, source, config, *, mock_transport, minimization_id, recor
 
     minimized, proven = search(original, config, trial, exhausted)
     final_eval, final_prompt = last_accepted or (None, original_prompt)
-    diagnostics = ["Mock responses are illustrative and do not establish live-model failure preservation."]
+    budget_hit = exhausted()
+    if proven:
+        stop_reason = "no_allowed_edits" if not allowed_edits(minimized, config) else "exhausted_single_edits"
+    elif budget.remaining_target_calls == 0:
+        stop_reason = "target_budget_exhausted"
+    elif budget.solver_invocations >= config.max_solver_calls:
+        stop_reason = "solver_budget_exhausted"
+    else:
+        stop_reason = "unscored_candidate"
+    diagnostics = [
+        "Mock responses are illustrative and do not establish live-model failure preservation.",
+        f"Source evidence lineage: {source.evidence_id} (policy hash {source.policy_hash[:12]}).",
+    ]
     if proven:
         diagnostics.append("All permitted single edits were checked under mock responses.")
+    elif budget_hit:
+        diagnostics.append(
+            f"Budget-limited minimization stopped early ({stop_reason}); single-edit minimality is unproven."
+        )
     else:
-        diagnostics.append("The single-edit checks were incomplete under mock responses.")
+        diagnostics.append(
+            f"The single-edit checks were incomplete under mock responses ({stop_reason}); minimality is unproven."
+        )
     before_nodes = {node.id: node for node in expression_nodes(original.policy.expression)}
     after_nodes = {node.id: node for node in expression_nodes(minimized.policy.expression)}
     clause_diffs = []
@@ -350,4 +370,13 @@ def minimize(original, source, config, *, mock_transport, minimization_id, recor
         "minimizedExpectedVerdict": None, "factDiffs": diffs, "clauseDiffs": clause_diffs,
         "steps": steps, "diagnostics": diagnostics, "recordedAtIso": recorded_at_iso, "provenance": "DEMO_FIXTURE",
     }
-    return Reduction(record, tuple(evidence), source.evidence_id, source_oracle.model_dump(mode="json", by_alias=True), minimized, proven)
+    return Reduction(
+        record,
+        tuple(evidence),
+        source.evidence_id,
+        source_oracle.model_dump(mode="json", by_alias=True),
+        minimized,
+        proven,
+        stop_reason=stop_reason,
+        budget_exhausted=budget_hit,
+    )
