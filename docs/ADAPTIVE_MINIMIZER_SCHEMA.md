@@ -1,6 +1,6 @@
 # FaultLine AI — Adaptive Arena & Failure Minimizer Schema (`1.0.0-provisional`)
 
-> **Status**: Provisional frontend contract (`src/types/adaptive.ts`). Execution algorithms (`ddmin`, adaptive reweighting, Z3 verification, model inference) run in the separate Python / FastAPI backend.
+> **Status**: Provisional frontend contract (`src/types/adaptive.ts`). The Python backend implements offline failure minimization with mocked model responses.
 
 ## P1 Implemented Arena Snapshot Contract (Local, Independent)
 
@@ -48,6 +48,15 @@ Implemented in `backend/src/faultline_backend/arena.py`. This contract is local 
 - **1-Minimality Honesty**: `isMinimalProven` is `null` or `false` unless exhaustively proven by the backend; never inferred in the frontend.
 - **Diff Statuses**: Facts are tagged `retained`, `removed`, `relaxed`, or `unchanged` while preserving exact raw strings.
 - **Reduction Trace**: Every candidate step records `accepted`, `reverted`, or `not_executed` together with target/solver call counts.
+
+### P7 offline execution
+
+The Python library at [minimizer](../backend/src/faultline_backend/minimizer/__init__.py) takes a discovery case, its original policy and presentation, and its raw evidence. It checks the pinned model identity, rebuilds the original scored prompt and re-verifies both Z3 queries and the recorded response classification. It rejects a held-out case, non-reasoning event, incompatible predicate or mismatched evidence. Candidate decisions use an injected HTTP mock. The resulting rows and exports carry `DEMO_FIXTURE` and `illustrative_only`.
+
+- Exact mismatch retains the ordered pair of formal and model verdicts. Same failure class retains the evaluator's class. The other predicates retain false certainty or a missed contradiction respectively. A correct decision reverts the edit. An unavailable decision, including solver uncertainty, parse or transport failure, makes that trial inconclusive.
+- Delta debugging tries deterministic chunks of fact and distractor deletions, then single deletions. Greedy reduction tries single deletions. Both can protect full conflicting entries. Clause ablation removes a child of a logical group and collapses single-child groups. It holds applicant facts and domains fixed. Every changed case or rule gets its own Z3 verdict and scored prompt. An edit whose original presentation cannot be rendered is unscored.
+- Each trial records its delta in physical model attempts and solver invocations. The run total also counts the fresh source solver invocation. The physical budget is at most 10, including the permitted transport retry. Cached candidate results reuse identical prompts and policies with zero added attempts.
+- When each allowed single edit of the final variant has a decisive mock result, the library can report that invariant in offline diagnostics. `isMinimalProven` remains null in the exported record. The candidate evidence is kept separately from the archived source. The exported compound record includes exact-raw fact summaries, clause diffs, actual prompt character counts and credential redaction.
 
 ## Safe JSON Exports
 

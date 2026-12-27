@@ -18,9 +18,13 @@ The approved Windows CPU pilot evaluated 24 synthetic discovery cases with local
 
 These are descriptive results for one model and one selected discovery suite. The raw pilot bundle stays local. See the [decision register](docs/DECISIONS.md#d34--measured-p5-pilot-results-and-proposed-final-settings-proposed-not-frozen).
 
-## P6 experimental results pending
+## P6 partial experimental results
 
-The first authorized comparison segment recorded 100 of 240 planned physical attempts before reaching the RAM ceiling. The continuation implementation restores the scheduler from that journal and preserves evidence in a separate journal. Reportable P6 results await combined evidence reconciliation and review. The earlier invalidated operational launch is excluded. See the [P6 recovery plan](docs/P6_RECOVERY_PLAN.md).
+The authorized segments reconciled to 219 of 240 planned physical attempts before the continuation reached the RAM ceiling. Seeds 11 and 12 completed. Seed 13 remains partial. The full comparison is inconclusive. The earlier invalidated operational launch is excluded. The final 21-attempt recovery awaits manifest approval and fresh loaded RAM qualification. See the [P6 partial results and evidence reconciliation](docs/P6_RESULTS.md).
+
+## P7 offline failure minimization
+
+The backend reduces verified discovery failures with deterministic edits, fresh Z3 checks, mocked model responses and auditable reduction traces. P7 outputs are illustrative. See the [failure minimizer contract](docs/ADAPTIVE_MINIMIZER_SCHEMA.md#p7-offline-execution).
 
 ## Requirements
 

@@ -398,10 +398,14 @@ HTTP model inference endpoints, live experiment execution through the HTTP
 service, remaining `API_CONTRACT.md` endpoints, persistent storage, deployment,
 paid APIs, remote provider use without recorded approval, protocol freeze, and
 P5 live pilot inference ran and its final settings are approved as the P6 baseline.
-P6 adaptive comparison is implemented as library code in `adaptive.py`; its
-comparison protocol is proposed for approval. Do not start P7, freeze the protocol,
-or run live comparison execution without explicit authorization.
+P6 adaptive comparison is implemented as library code in `adaptive.py`. The
+comparison is partial at 219 of 240 attempts. Live comparison execution or
+protocol freeze requires explicit authorization.
 
 ## P6 remediation
 
-The P5 archive and baseline are unchanged. The revised P6 comparison requires separate approval bound to a canonical manifest SHA-256 and uses an incremental SQLite journal. It remains pending. See the [remediation and audit disposition](../docs/P6_REMEDIATION.md).
+The P5 archive and baseline are unchanged. The final P6 recovery requires approval bound to a canonical manifest SHA-256 and fresh loaded RAM qualification. See the [recovery and reconciliation plan](../docs/P6_RECOVERY_PLAN.md).
+
+## P7 offline failure minimization
+
+`faultline_backend.minimizer.minimize` takes a discovery `Variant`, archived `RawEvidenceRecord`, `MinimizerConfig`, and an explicit `httpx.MockTransport`. The library rebuilds the source prompt and Z3 queries, then emits an illustrative minimizer record and per-candidate evidence. Run `python -m pytest tests/test_p7_minimizer.py` from `backend/`. The [minimizer contract](../docs/ADAPTIVE_MINIMIZER_SCHEMA.md#p7-offline-execution) defines the predicates, strategies and evidence fields.

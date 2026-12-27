@@ -1,6 +1,6 @@
 # FaultLine AI — Requirements
 
-This document defines the requirements for backend phases P0–P4 and the prepared P5 discovery pilot. The frontend phases F0–F12 are complete and are described in `STATE.md` and `ROADMAP.md`. Requirements R01–R14 apply to the proposed backend and preserve the contributor rules in `AGENTS.md`.
+This document defines backend requirements through P7 offline failure minimization. The completed frontend phases F0–F12 are described in `STATE.md` and `ROADMAP.md`.
 
 Status labels used in this repository:
 - **Implemented**: present in the code and covered by tests.
@@ -25,7 +25,8 @@ Status labels used in this repository:
 | R13 | Keep formal verdicts separate from execution outcomes. Keep correction-cohort and held-out transfer populations separate. | P4 | Implemented (P4: `CaseEvaluation`/`RawEvidenceRecord` separation and `PopulationScorecard`) |
 | R14 | Update project state, the decision register, and the development log when gates or evidence change, and keep `python scripts/check_docs.py` passing. | P4 | Implemented (P4: state/decisions/log updated and documentation check passing) |
 | R15 | Prepare and run a small reproducible discovery-only pilot covering all four Z3 verdicts and representative mutation categories; report and obtain approval before live local inference; preserve raw evidence, exact model digest, settings, seeds, and attempt budgets; measure accuracy, break rate, false certainty, malformed responses, latency, token usage, and CPU/RAM; investigate failures and estimate full-experiment runtime without changing settings mid-run or fabricating results. | P5 | Complete — live pilot run; final settings approved (17/24 correct, break rate 0.292, raw evidence preserved) |
-| R16 | Compare adaptive and random selection with the pinned P5 baseline, paired initial candidate pools, and equal physical attempt caps per arm and seed. Require explicit manifest approval, incrementally preserve raw evidence, exclude held-out data, and compute reasoning discovery separately from parse and infrastructure outcomes. | P6 | Offline remediation complete; revised comparison proposed |
+| R16 | Compare adaptive and random selection with the pinned P5 baseline, paired initial candidate pools, and equal physical attempt caps per arm and seed. Require explicit manifest approval, incrementally preserve raw evidence, exclude held-out data, and compute reasoning discovery separately from parse and infrastructure outcomes. | P6 | Partial at 219 of 240 attempts. Final recovery prepared for approval. |
+| R17 | Reduce verified discovery failures with deterministic candidates, fresh Z3 verification, explicit failure predicates, bounded physical attempts and solver use, and auditable traces, diffs, and exports. Isolate mock evidence and held-out data. | P7 | Implemented offline |
 
 ## P1 Status (Complete)
 

@@ -152,8 +152,8 @@ Follow the P0–P14 roadmap in `ROADMAP.md`. Recommended order:
 3. **P3 Experiment Runner and Evidence Preservation (complete)**: seeded generation and all 14 mutations, dataset validation/deduplication/lineage/signatures/manifests, lockbox isolation, prospective change log, raw evidence and metric recomputation, protocol freeze gate, and provider access approvals are implemented in `backend/`.
 4. **P4 Local Ollama Adapter, Strict Evaluation, and Gate Review (complete)**: library-only local Ollama adapter, strict response parsing, Z3 evaluation with distinct outcomes, attempt-budget and raw-evidence integration, null semantics, population scorecards, mocked tests, and opt-in live local tests are implemented. P4.1–P4.3 pass; the HTTP service remains P1/P2 only.
 5. **P5 Discovery-Only Pilot (complete)**: the approved live pilot ran on `llama3.2:3b`; final settings and benchmark sizes are approved as the P6 baseline. Raw evidence preserved in `pilot-results/p5-pilot-discovery-v1.json`.
-6. **P6 | Adaptive search comparison (remediated; revised protocol pending)**. Complete resource readiness and a separate manifest approval before any live execution. See [P6 remediation](P6_REMEDIATION.md).
-7. **P7 Correction and Transfer**: separate correction cohort and held-out transfer populations; keep statistical results unavailable until a method is decided.
+6. **P6 Adaptive search comparison (partial)**: 219 of 240 attempts are reconciled. The final 21-attempt manifest awaits approval and loaded RAM qualification. See the [recovery plan](P6_RECOVERY_PLAN.md).
+7. **P7 Failure Minimization (offline implemented)**: reduce verified discovery failures using Z3 and mocked responses. Live minimization, correction and transfer require separate authorization.
 8. **P8 Fairness Auditor**: counterfactual pairs with fact-equivalence checks; no real-world claims.
 9. **P9 Registry**: persisted experiment registry and exports.
 10. **P10 Local Ollama (delivered in P4)**: approved local provider adapter, sequential inference, model discovery, and exact model identity. Any remote endpoint or free provider still needs recorded approval.

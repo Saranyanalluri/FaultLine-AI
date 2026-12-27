@@ -567,3 +567,14 @@
 - Reverified the recovery manifest, parent journal and pinned model digest. Ollama still reported no resident model. The recheck recorded 28 RAM samples with 10,681,909,248 bytes peak used and 6,175,907,840 bytes minimum available. The earlier observed model load increment projects 13,207,355,392 bytes used, above the unchanged 12 GB ceiling and below-11 GB qualification target.
 - Preserved this preflight in `adaptive-results/recovery-qualification/e0681d21ae254e7b0d4f31dbd00cc9e0842029ef54627ed25156e82b28abd03a/20261227T100830Z/qualification.json`. The check blocked before loading the model. No qualification inference or research request ran. The parent journal and pending seed 12 random attempt 11 remain unchanged. No continuation journal exists.
 - The focused recovery regression passed all 10 tests. Documentation validation passed.
+
+## P6 continuation reconciliation and permanent checkpoint metadata
+
+- Verified the hash chains and SQLite integrity of both authorized journals. The continuation stopped at 119 of 140 requests after peak system usage reached 12.038 GB. The combined evidence reconciles to 219 of 240 attempts with zero unmatched reservations or retries. The full comparison remains inconclusive. See the [P6 partial results](docs/P6_RESULTS.md).
+- Copied the checkpoint's Git metadata into `.faultline-git/` inside the project without a checkout. Local `main` and cached `origin/main` match commit `f7f120de918bf1147064a31ac55d0b6c25c2eabd`. The cached ref records an update by push for the configured `Saranyanalluri/FaultLine-AI` remote. A fresh GitHub lookup remains blocked by network access. The bundle and private evidence hashes are unchanged. No additional push or P7 work occurred.
+
+## P6 final recovery preparation and P7 offline implementation
+
+- Replayed the 219 settled P6 attempts across the two unchanged journals. The exact final recovery manifest is `eaa30db2a5630f3f2d286960fe83d7e3539c66f08eea8abba6421f6ea36f508a`. The remaining budget is 21 attempts for seed 13, including any retries. Mocked reconciliation reaches 240 charges. Actual execution remains partial and the manifest awaits approval and fresh loaded RAM qualification.
+- Implemented offline failure minimization with all three strategies and four predicates, fresh source and candidate Z3 verification, and bounded mock attempts. Added tests against synthetic fixtures and preserved P6 discovery evidence. No live inference, P8 work or push occurred.
+- Regression checks passed with 378 backend tests, 126 frontend unit tests and 15 Chromium browser tests. Two live backend tests were skipped. Clean dependency installation from the committed lockfile, frontend lint and build, documentation validation, and Git whitespace checks passed.

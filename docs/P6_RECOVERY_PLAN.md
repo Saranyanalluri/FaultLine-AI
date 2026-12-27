@@ -1,5 +1,7 @@
 # P6 interrupted-run audit and continuation proposal
 
+This records the first interruption and the 140-attempt continuation. The continuation later stopped after 119 attempts. The section at the end gives the current 21-attempt recovery proposal.
+
 ## Preserved evidence
 
 The authorized run used manifest SHA-256 `54dad2567cd1d764fdb4ea543f8ec2913fdcb2f92f0b5ebe84e5fde9ec584495` with source dataset manifest SHA-256 `0e8739ab61a11be9f83512b4678133d2ed38abbb854d1efb7ec381379551f03b`. It ended partial at 05:09:46 UTC on December 27, 2026. The parent SQLite journal passed its integrity check and all 505 hash-chain entries verified. It has 100 reservations, 100 attempt responses and 100 finished logical cases, with no retries or unmatched reservations. Ollama's local access log contains 100 successful generation responses in the run window. That count corroborates the journal and carries no case IDs.
@@ -54,4 +56,18 @@ The [recovery driver](../scripts/p6_recovery_driver.py) restores the scheduler b
 
 The proposed recovery manifest SHA-256 is `e0681d21ae254e7b0d4f31dbd00cc9e0842029ef54627ed25156e82b28abd03a`. It binds the parent manifest, journal and terminal event, reconstructed scheduler state, recovery scripts, frozen settings, RAM limits, and the 140 remaining physical attempts. It is stored under `adaptive-results/recovery-proposals/<parent manifest digest>/p6-recovery-manifest.json`.
 
-A separately authorized launch creates a new SQLite journal under `adaptive-results/continuations/<parent journal digest>/`. An existing child prevents another launch. The driver commits each reservation before sending the request and preserves unresolved reservations on interruption. Reconciliation combines both journals and checks all six 40-attempt caps. No production child journal exists. The tests create temporary journals using a mocked transport. Explicit manifest approval and fresh host RAM qualification remain pending.
+A separately authorized launch created a SQLite journal under `adaptive-results/continuations/<parent journal digest>/`. An existing child prevents another launch. The driver commits each reservation before sending the request and preserves unresolved reservations on interruption. The observed results of the authorized launch are in [P6 partial results](P6_RESULTS.md).
+
+## Final 21-attempt recovery awaiting approval
+
+The [final recovery driver](../scripts/p6_final_recovery.py) replays the original journal and the first continuation against the original manifest and pinned execution contract. It verifies both journal digests and event chains, then reconstructs candidate pools, selected-case history, both selectors' RNG state, adaptive rewards and novelty, and the remaining physical budgets. There are 219 settled charges and no pending selection or unmatched reservation. Replay selects seed 13 random logical and physical slot 30, case `p6-comparison-case-pool-case-000039`, as the first new request. The final caps are 10 adaptive and 11 random, all for seed 13. Retries count within these caps.
+
+| Approval input | SHA-256 |
+| --- | --- |
+| Final manifest | `eaa30db2a5630f3f2d286960fe83d7e3539c66f08eea8abba6421f6ea36f508a` |
+| Original journal | `9804432ac8193833980dc2e5acf68c9e5419b50ad95abe21fae5c59999404291` |
+| First continuation journal | `3dcf400eff2ac9202c6b809ae2fe561bb920bb6e8e2be25584b8d2a38f3741cf` |
+
+The canonical manifest is `adaptive-results/recovery-proposals/final-21/p6-final-recovery-manifest-v1.json`. It also binds the prior approvals, replayed state, first new selection and prompt, frozen baseline and recovery source hashes. Before live dispatch, obtain separate approval of these exact bytes and fresh loaded-model RAM qualification. The operator must confirm the pinned model is resident and that the loaded profile leaves headroom below the 12 GB used ceiling. Dispatch independently checks exact model identity, samples RAM before each reservation and throughout the run, and stops on a missing measurement, use above 12 GB or availability below 3 GB. Keep other benchmarks and builds outside the research window.
+
+The one-shot output path is `adaptive-results/final-continuations/<first continuation journal digest>/evidence.sqlite`. A new final journal links both prior journals. The driver uses read-only input connections and commits each reservation before dispatch. It records attempt responses, Z3 and raw case evidence incrementally, preserves interrupted charges, and has no automatic resume. Offline reconciliation requires all six 40-attempt caps, settled reservations, and a successful final model check to report completion. The Windows test uses temporary journals and a mock transport, including a retry inside the 21-charge cap. The actual experiment remains at 219 charges.

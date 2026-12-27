@@ -1,5 +1,11 @@
 # FaultLine AI — Experiment Protocol
 
+## Offline failure minimization
+
+P7 replays a verified discovery failure from its exact policy, deterministic prompt and original model response. Each reduced candidate is independently checked with Z3 before any mock model response can satisfy the selected predicate. Clause ablation intentionally changes the tested rule and uses the candidate's own Z3 verdict. The source policy remains the snapshot for the archived failure. Removal of a distractor changes only eligible prompt context and must still retain the predicate. Unscored outcomes provide no evidence of preservation or one-minimality.
+
+Offline traces and reductions are illustrative. Keep them separate from the P6 attempt ledger, correction evidence and held-out data. See the [minimizer contract](ADAPTIVE_MINIMIZER_SCHEMA.md#p7-offline-execution) for strategies, budgets and the export format.
+
 The P5 discovery-only pilot is complete and its archived evidence was reverified offline. The revised P6 protocol remains a proposal. The historical apparent partial launch was invalidated. Prior sections document baseline components and historical P5 criteria. The [P6 remediation record](P6_REMEDIATION.md) governs the revised comparison, including approval, retry safety, matched physical budgets, and RAM limits.
 
 ## 1. Data and Labels

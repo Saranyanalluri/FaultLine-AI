@@ -1,6 +1,6 @@
 # FaultLine AI — Acceptance Criteria
 
-This document maps each backend phase P0–P4 to acceptance checks. Each check references requirements from `REQUIREMENTS.md`. A requirement is first checked in the phase assigned to it. The `All` reference is used only for gate-level checks in P0.
+This document maps backend phases P0–P7 to acceptance checks. Each check references requirements from `REQUIREMENTS.md`. A requirement is first checked in the phase assigned to it. The `All` reference is used only for gate-level checks in P0.
 
 | Phase | Check ID | Requirements | Acceptance criterion |
 | --- | --- | --- | --- |
@@ -27,6 +27,9 @@ This document maps each backend phase P0–P4 to acceptance checks. Each check r
 | P6 | P6.2 | R16 | Reproduce the same discovery-only pools for paired arms, with independent consumption, deterministic visible mutations, deduplication and group separation. |
 | P6 | P6.3 | R16 | Verify physical attempt parity, bounded retries, incremental journal replay, interruption and RAM safety, and distinct reasoning, parse and infrastructure metrics. Mark incomplete runs partial. |
 | P6 | P6.4 | R16 | Reverify the original P5 archive offline, preserve and invalidate the historical P6 partial launch, and leave the revised protocol awaiting explicit approval. |
+| P7 | P7.1 | R02 R06 R07 R17 | Require a verified discovery failure with matching raw evidence and regenerate its scored prompt and Z3 queries. Check every scored reduction with Z3 and isolate held-out records. |
+| P7 | P7.2 | R08 R12 R17 | Support all four failure predicates and three reduction strategies. Charge physical retries, distinguish unscored outcomes, and leave one-minimality unproven when evidence is incomplete. |
+| P7 | P7.3 | R04 R14 R17 | Record candidate decisions, counts and exact-value diffs. Export a credential-safe envelope with illustrative provenance for mock runs. Update the phase records. |
 
 ## P1 Acceptance Status (Complete)
 
@@ -73,7 +76,11 @@ P5 implementation, mocked tests, and the approved live pilot are complete. Evide
 
 ## P6 acceptance status
 
-P6.1–P6.4 are exercised by offline regression checks. No valid completed P6 comparison exists. The revised protocol awaits approval and the partial operational event is excluded. See [P6 remediation](P6_REMEDIATION.md) for checks and remaining gates.
+P6.1–P6.4 are exercised by offline regression checks. The authorized comparison remains partial at 219 of 240 attempts. The earlier invalidated operational event is excluded. The [final recovery](P6_RECOVERY_PLAN.md#final-21-attempt-recovery-awaiting-approval) awaits exact manifest approval and loaded RAM qualification.
+
+## P7 offline acceptance
+
+P7.1–P7.3 apply to the [failure minimizer contract](ADAPTIVE_MINIMIZER_SCHEMA.md#p7-offline-execution). Mocked tests exercise all predicate and strategy combinations, source and lockbox rejection, retry caps, separate unscored outcomes, diffs, trace counts, and illustrative export provenance. Local regression tests also use verified P6 discovery failures from the preserved journals. There is no live model evidence for P7 reduction or one-minimality. Backend correction and transfer and the provisional minimizer HTTP routes remain future work.
 
 ## Frontend Acceptance (Complete — regression checks repeated after P2)
 
@@ -87,4 +94,4 @@ The frontend F0–F12 acceptance evidence is recorded in `STATE.md`, `DEVELOPMEN
 
 ## Unverified Checks
 
-Playwright Chromium browser QA completed 15/15 tests with 36 screenshots. Interactive screen-reader walkthrough, Firefox/WebKit and physical-device tests, high-contrast/zoom checks, and human review of screenshots remain unverified. See `HANDOVER.md` for the full list. P1.1–P1.4, P2.1–P2.3, P3.1–P3.3, P4.1–P4.3, and P5.1–P5.4 are complete; P6.1–P6.4 are implemented and the comparison protocol awaits approval.
+Playwright Chromium browser QA completed 15/15 tests with 36 screenshots. Interactive screen-reader walkthrough, Firefox/WebKit and physical-device tests, high-contrast/zoom checks, and human review of screenshots remain unverified. See `HANDOVER.md` for the full list. P6 experimental completion and live P7 validation remain pending.

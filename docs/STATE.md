@@ -2,8 +2,8 @@
 
 ## Current Phase
 
-- **Active Phase**: P6 — Adaptive Mutation Selection and Random-Search Baseline (implemented; comparison protocol proposed for approval)
-- **Status**: The approved P5 live pilot has run on `llama3.2:3b` (digest `a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72`) over the frozen 24-case discovery plan. Result preserved at `pilot-results/p5-pilot-discovery-v1.json` (gitignored) with raw evidence. Measured: 17/24 correct (decision accuracy 0.708), 7 wrong valid decisions, 0 false certainty, 0 malformed, 0 transport errors, 0 solver uncertainty; break rate 0.292; mean latency 9679 ms (median 9711, p95 11604); total 232299 ms; 9625 prompt-eval and 1466 eval tokens; 24 attempts, 0 retries; CPU avg 58.4% (max 90.2%), peak RAM 81.1%, min available 3033 MiB; all proposed resource thresholds met. Failure classes: missed_contradiction (6), unjustified_eligibility (1). Runtime estimate: 96 cases 15.5 min, 240 cases 38.7 min, 480 cases 77.4 min. Backend tests: 314 collected (312 passed, 2 opt-in live skipped). No protocol freeze, held-out access, P6, deployment, or push. The final model settings, benchmark sizes, resource thresholds, and protocol are proposed below for approval.
+- **Active gates**: P6 final recovery approval and P7 offline failure minimization.
+- **Status**: The approved P5 pilot measured 17 of 24 correct decisions using `llama3.2:3b`. Its pinned settings remain the P6 baseline. P6 is partial at 219 of 240 attempts, and the final manifest is ready for approval. P7 failure minimization uses verified discovery sources and mock responses.
 - **Previous Phases**:
   - F0 — Project Foundation, Application Shell and Design System (conditionally approved)
   - F1 — Command Center (conditionally approved)
@@ -22,11 +22,11 @@
   - P2 — Policy, Prompts, and Z3 Oracle (complete, 201/201 passing at phase close)
   - P3 — Experiment Runner and Evidence Preservation (complete, 255/255 passing at phase close)
   - P4 — Local Ollama Provider Adapter, Strict Evaluation, and Gate Review (complete, 307 tests collected: 305 pass and 2 opt-in live tests skip by default; 2/2 live passed when enabled)
-- **Next Planned Phase**: P7 is not authorized. P6 is implemented with a proposed (not approved) matched-budget comparison protocol; live execution requires approval of the exact protocol. No protocol freeze, deployment, or push.
+- **Current gates**: P6 is partial at 219 of 240 attempts. The final recovery manifest awaits explicit approval and fresh loaded RAM qualification. P7 offline failure minimization is implemented with Z3 and mock responses. P8 and correction/transfer require separate authorization.
 
 ## Backend Phase Gates (Upcoming)
 
-Formal P0–P4 gate traceability is in `REQUIREMENTS.md` and `ACCEPTANCE_CRITERIA.md`. P5 pilot preparation is recorded below and in `DECISIONS.md` D33; P6–P14 are proposed in `ROADMAP.md`.
+Gate traceability is in `REQUIREMENTS.md` and `ACCEPTANCE_CRITERIA.md`. See `ROADMAP.md` for the remaining phase boundaries.
 
 | Phase | Title | Status | Notes |
 | --- | --- | --- | --- |
@@ -36,7 +36,8 @@ Formal P0–P4 gate traceability is in `REQUIREMENTS.md` and `ACCEPTANCE_CRITERI
 | P3 | Experiment Runner and Evidence Preservation | Complete | Implemented: seeded synthetic applicant generation, all 14 catalog mutation operators, policy-engine and Z3 validation, canonical deduplication, mutation lineage, failure signatures, deterministic dataset manifests, generated/rejected/verified/unscored separation, discovery/held-out isolation, prospective change log, raw-evidence store with metric recomputation, pilot-gated protocol freeze, and provider access approval policy. 255 pytest tests pass at P3 close. |
 | P4 | Local Ollama Provider Adapter, Strict Evaluation, and Gate Review | Complete | Implemented: library-only local Ollama adapter (`ollama_adapter.py`) with model discovery, exact model identity, configurable inference settings and timeouts, runtime contract validation, strict response parsing (`response_parsing.py`), Z3 evaluation with distinct outcomes (`evaluation.py`), attempt-budget and one-retry enforcement, extended raw evidence with latency and redaction, null semantics, and separate correction-cohort/held-out-transfer population scorecards. Mocked tests plus opt-in live local `llama3.2:3b` tests pass. No protocol freeze. |
 | P5 | Discovery-Only Pilot Preparation and Measurement | Complete — live pilot run; final settings approved | Live pilot executed on the approved 24-case discovery plan: 17/24 correct, break rate 0.292, 0 false certainty/malformed/transport errors, mean latency 9679 ms, peak RAM 81.1%, max CPU 90.2%, all proposed resource thresholds met. Raw evidence preserved in `pilot-results/p5-pilot-discovery-v1.json`. Final settings and benchmark sizes approved for P6 baseline. No protocol freeze. |
-| P6 | Adaptive Mutation Selection and Random-Search Baseline | Live run stopped on RAM; continuation pending | The approved run completed 100 of 240 attempts. Offline replay recovered the exact next selection. [Recovery plan](P6_RECOVERY_PLAN.md) |
+| P6 | Adaptive Mutation Selection and Random-Search Baseline | Partial, RAM stop | The original and continuation journals reconcile to 219 of 240 attempts. Seeds 11 and 12 are complete, and seed 13 remains partial. [Partial results](P6_RESULTS.md) |
+| P7 | Failure Minimization | Offline implementation complete | Verified discovery input and Z3-backed reduction traces using mock inference. [Offline acceptance](ACCEPTANCE_CRITERIA.md#p7-offline-acceptance) |
 
 ## Implemented Scope
 
@@ -250,7 +251,7 @@ On December 27, 2026, a fresh host qualification passed with the pinned model re
 
 The exact P6 manifest, SHA-256 `54dad2567cd1d764fdb4ea543f8ec2913fdcb2f92f0b5ebe84e5fde9ec584495`, was approved for its initial live execution. The run ended partial after 100 of 240 physical attempts because the used-RAM ceiling was breached. Seed 11 is complete, seed 12 is partial, and seed 13 is unstarted. The offline audit reconstructed the scheduler state and identified the next undispatched slot. A continuation requires separate approval, an authorized recovery driver, and fresh RAM qualification. See the [P6 recovery plan](P6_RECOVERY_PLAN.md).
 
-The recovery driver is implemented and exercised offline. Recovery manifest SHA-256 `e0681d21ae254e7b0d4f31dbd00cc9e0842029ef54627ed25156e82b28abd03a` is approved for the 140 remaining attempts, conditional on a fresh loaded-RAM qualification. The latest December 27 recheck recorded 10.682 GB peak used before model load. The earlier observed 2.525 GB load increment projects 13.207 GB used, above the 12 GB hard limit and the below-11 GB qualification target. Qualification was blocked before model load. The continuation remains undispatched.
+Recovery manifest SHA-256 `e0681d21ae254e7b0d4f31dbd00cc9e0842029ef54627ed25156e82b28abd03a` was approved. After the operator freed memory, the loaded qualification passed at 10.319 GB peak used. The recovery driver completed 119 additional attempts before crossing the 12 GB ceiling. All completed requests reconcile. The remaining seed 13 budget is 10 adaptive and 11 random attempts. The [final recovery manifest](P6_RECOVERY_PLAN.md#final-21-attempt-recovery-awaiting-approval) awaits separate authorization and fresh loaded RAM qualification. See the [P6 partial results](P6_RESULTS.md).
 
 ## Unverified Checks (Still Outstanding)
 
@@ -267,5 +268,5 @@ The recovery driver is implemented and exercised offline. Recovery manifest SHA-
 - No live fairness audit, discrimination claims, or paired statistical testing; P3 counterfactual pairs are synthetic generated artifacts only.
 - No credential/API key storage in `localStorage` or browser-side hardware/binary detection.
 - No deployment or GitHub push.
-- The P5 pilot remains the approved baseline. The original apparent launch remains invalidated. The later authorized P6 run is preserved as partial evidence, and continuation remains pending.
+- The P5 pilot remains the approved baseline. The original apparent launch remains invalidated. Both authorized segments are preserved as reconciled partial evidence.
 - Pending research decisions remain unresolved: statistical methods, final thresholds, final model settings, final benchmark sizes, model freeze date, fairness metrics, and persistence choice.

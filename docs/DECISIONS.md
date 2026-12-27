@@ -125,7 +125,7 @@ The original proposal described 120 attempts per arm while a later launcher used
 ## Pending Decisions
 
 These must remain marked pending until evidence exists:
-- Approval of the revised P6 manifest after memory readiness, plus later benchmark, model selection, and program-wide protocol freeze decisions.
+- Approval of the final 21-attempt P6 manifest and loaded RAM qualification, plus later benchmark, model selection, and program-wide protocol freeze decisions.
 - Diagnostic and readiness thresholds.
 - Statistical tests, confidence intervals, and p-value reporting for transfer and fairness analyses.
 - Fairness metric definitions and thresholds.
@@ -136,6 +136,14 @@ These must remain marked pending until evidence exists:
 ### D36 — P6 remediation and comparison approval boundary
 
 Keep the P5 baseline prompt, model digest and settings. The former launcher event is invalidated. The revised P6 candidate pool and scheduler use deterministic visible mutations, independent budget ledgers and an approval record for the canonical manifest SHA-256. Retain the output in a local incremental SQLite journal. P5 keeps its historical RAM observation thresholds. P6 enforces a 12 GB used ceiling and 3 GB available floor. The 13.68 GB P5 peak exceeded the P6 ceiling. The revised proposal is pending approval. See [P6 remediation](P6_REMEDIATION.md).
+
+### D37 — Final P6 recovery preserves both approved segments
+
+The continuation stopped during seed 13. Replay both immutable journals to restore selection, reward state and the physical attempt ledger. The final segment must charge exactly 10 adaptive and 11 random attempts to seed 13 to complete the study. Preserve both input journals and the original execution contract. Require approval of the final manifest, fresh loaded RAM qualification and a new one-shot output journal. The 12 GB used and 3 GB available limits remain in force. See the [final recovery proposal](P6_RECOVERY_PLAN.md#final-21-attempt-recovery-awaiting-approval).
+
+### D38 — P7 delivers offline failure minimization
+
+Apply the authorized P7 scope and the existing Adaptive Arena and Failure Minimizer contract. Preserve the archived source and its exact prompt. Regenerate each candidate with deterministic deletion or clause ablation, recheck its own Z3 verdict and evaluate preservation with a mock provider. A live-model one-minimality claim requires real, complete evidence and remains unavailable. Keep mock outputs out of P6 metrics. Correction and transfer remain distinct future work and no held-out access is required.
 
 ## Change Rule
 
