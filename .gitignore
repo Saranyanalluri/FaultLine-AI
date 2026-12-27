@@ -1,0 +1,87 @@
+# Dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Browser test output
+test-results/
+playwright-report/
+blob-report/
+docs/qa-screenshots/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.env
+.netrc
+_netrc
+.git-credentials
+credentials.json
+client_secret*.json
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python backend environments, caches, and build output
+backend/.venv/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+backend/build/
+backend/dist/
+
+# Local data and logs
+*.log
+npm-debug.log*
+*.sqlite
+*.db
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db-wal
+*.db-shm
+*.db-journal
+pilot-results/
+data/private/
+data/lockbox/
+
+# Local model weights and caches
+.ollama/
+models/
+*.gguf
+*.ggml
+*.safetensors
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.tflite
+pytorch_model*.bin
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+
+# P6 adaptive comparison output
+adaptive-results/
+
+# Portable local Git checkpoints
+checkpoints/
