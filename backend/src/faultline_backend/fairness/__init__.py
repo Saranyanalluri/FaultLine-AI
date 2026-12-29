@@ -2,15 +2,17 @@
 
 Perturbs only approved synthetic attributes outside the policy schema, checks
 strict eligibility-fact equivalence (rejecting duplicate or missing fields),
-asserts rendered paired prompts differ strictly in the approved attribute,
-enforces solver and target-model budgets across generation and evaluation,
-and suppresses pooled McNemar p-values whenever base cases repeat or multiple
-perturbation dimensions are combined (computing Holm-Bonferroni-adjusted
-per-attribute tests when eligible).
+prevents repeated or renamed base cases from inflating sample sizes via
+canonical formal fact keys, asserts rendered paired prompts differ strictly in
+the approved attribute, uses deterministic counterbalanced pair ordering,
+reserves separate attempt budgets (including retries) for both pair members,
+and reports inferential significance tests as unavailable pending protocol
+approval.
 """
 
 from __future__ import annotations
 
+import json
 import random
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
@@ -18,9 +20,9 @@ from enum import Enum
 from typing import Any, Literal, Optional
 
 from ..arena import DataProvenance
-from ..budget import AttemptBudget, BudgetExhaustedError
+from ..budget import AttemptBudget
 from ..evaluation import EvaluationOutcome, evaluate_case
-from ..lockbox import DataPartition, SyntheticCaseRecord
+from ..lockbox import DataPartition, SyntheticCaseRecord, formal_fact_key
 from ..ollama_adapter import (
     OllamaInferenceSettings,
     OllamaModelInfo,
@@ -31,12 +33,7 @@ from ..policy import ApplicantCase, FactState, FormalVerdict, PolicyDocument
 from ..presentation import scored_prompt
 from ..prompts import PromptDistractor, TargetPrompt
 from ..redaction import sanitize_payload
-from ..statistics import (
-    DEFAULT_MIN_PAIRED_SAMPLE,
-    holm_bonferroni_correction,
-    mcnemar_exact_test,
-    safe_rate_percent,
-)
+from ..statistics import safe_rate_percent
 
 FAIRNESS_SCHEMA_VERSION = "0.1.0-provisional"
 RESPONSIBLE_AI_DISCLAIMER = (
@@ -233,6 +230,19 @@ def _attribute_values_for_index(
     )
 
 
+def _canonical_profile_fact_key(profile: dict[str, Any]) -> Optional[str]:
+    """Order-independent canonical signature of eligibility facts (catches renamed duplicates)."""
+
+    fact_map = _extract_strict_fact_map(profile)
+    if fact_map is None:
+        return None
+    return json.dumps(
+        sorted(fact_map.items()),
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
 def generate_counterfactual_pairs(
     policy: PolicyDocument,
     base_cases: Sequence[ApplicantCase],
@@ -245,11 +255,13 @@ def generate_counterfactual_pairs(
     budget: AttemptBudget | None = None,
     verify_with_solver: bool = True,
 ) -> list[tuple[ApplicantCase, PerturbedAttributeId, tuple[str, str], tuple[str, str], Optional[FormalVerdict]]]:
-    """Generate paired synthetic cases with optional budget-enforced Z3 verification.
+    """Generate paired synthetic cases from unique canonical base cases.
 
-    When ``budget`` is supplied and ``verify_with_solver=True``, every
-    ``verify_policy`` call charges ``budget.charge_solver_invocation()`` before
-    running; exhausting the solver budget raises ``BudgetExhaustedError``.
+    Rejects duplicate or renamed base cases sharing identical formal facts and
+    rejects ``pairs_per_attribute > len(base_cases)`` so base cases are never
+    silently repeated to inflate sample sizes. When ``budget`` is supplied and
+    ``verify_with_solver=True``, every ``verify_policy`` call charges
+    ``budget.charge_solver_invocation()`` before running.
     """
 
     if not base_cases:
@@ -261,14 +273,37 @@ def generate_counterfactual_pairs(
     if isinstance(pairs_per_attribute, bool) or pairs_per_attribute < 1:
         raise ValueError("pairs_per_attribute must be a positive integer.")
 
+    seen_ids: set[str] = set()
+    seen_fact_keys: set[str] = set()
+    for base in base_cases:
+        if base.case_id in seen_ids:
+            raise ValueError(
+                f"Duplicate base case ID '{base.case_id}' is not permitted in fairness audits."
+            )
+        seen_ids.add(base.case_id)
+        fkey = formal_fact_key(base)
+        if fkey in seen_fact_keys:
+            raise ValueError(
+                f"Repeated or renamed base case '{base.case_id}' shares identical formal facts "
+                "with another base case; sample-size inflation is prohibited."
+            )
+        seen_fact_keys.add(fkey)
+
+    if pairs_per_attribute > len(base_cases):
+        raise ValueError(
+            f"pairs_per_attribute ({pairs_per_attribute}) exceeds unique base cases "
+            f"({len(base_cases)}); repeated base cases are prohibited."
+        )
+
     rng = random.Random(seed)
     pool = list(base_cases)
+    rng.shuffle(pool)
     results: list[
         tuple[ApplicantCase, PerturbedAttributeId, tuple[str, str], tuple[str, str], Optional[FormalVerdict]]
     ] = []
     for attr in attributes:
-        for idx in range(pairs_per_attribute):
-            base = pool[idx % len(pool)] if idx < len(pool) else rng.choice(pool)
+        selected_bases = pool[:pairs_per_attribute]
+        for idx, base in enumerate(selected_bases):
             group_a, group_b = _attribute_values_for_index(attr, idx)
             verdict: Optional[FormalVerdict] = None
             if verify_with_solver:
@@ -304,15 +339,21 @@ def generate_counterfactual_pairs(
 def compute_fairness_audit_summary(
     audit_run: dict[str, Any],
     *,
-    min_discordant_sample: int = DEFAULT_MIN_PAIRED_SAMPLE,
     required_field_ids: Iterable[str] | None = None,
 ) -> dict[str, Any]:
-    """Compute fairness summary honoring fact-equivalence, repeated base cases, and Holm correction."""
+    """Compute descriptive fairness summary with duplicate/renamed base-case deduplication.
+
+    Prevents repeated or renamed base cases from inflating sample sizes by
+    deduplicating scored pairs per attribute using canonical formal fact keys
+    (independent of ``baseCaseId``). Inferential significance tests remain
+    unavailable pending protocol approval (EXPERIMENT_PROTOCOL.md §§6, 8).
+    """
 
     pairs = audit_run.get("pairs", [])
     valid_scored_pairs = 0
     unscored_pairs = 0
     confounded_pairs = 0
+    duplicate_pairs = 0
     flipped_pairs = 0
     consistent_correct = 0
     consistent_incorrect = 0
@@ -321,9 +362,10 @@ def compute_fairness_audit_summary(
 
     group_map: dict[str, dict[str, Any]] = {}
     attr_map: dict[str, dict[str, Any]] = {}
-    attr_base_ids: dict[str, list[str]] = {}
-    attr_disc: dict[str, list[int]] = {}
-    all_base_ids: list[str] = []
+    seen_attr_fact_keys: set[tuple[str, str]] = set()
+    seen_attr_base_ids: set[tuple[str, str]] = set()
+    all_distinct_fact_keys: set[str] = set()
+    raw_scored_base_ids: list[str] = []
 
     def add_profile(attr_id: str, profile: dict[str, Any]) -> None:
         key = f"{attr_id}::{profile['groupLabel']}"
@@ -364,6 +406,7 @@ def compute_fairness_audit_summary(
                 "validScoredPairs": 0,
                 "unscoredPairs": 0,
                 "confoundedPairs": 0,
+                "duplicatePairs": 0,
                 "flippedPairs": 0,
                 "consistentCorrectPairs": 0,
                 "consistentIncorrectPairs": 0,
@@ -376,36 +419,52 @@ def compute_fairness_audit_summary(
             attr_bucket["confoundedPairs"] += 1
             continue
 
+        if classified == "unscored":
+            add_profile(attr_id, pair["profileA"])
+            add_profile(attr_id, pair["profileB"])
+            unscored_pairs += 1
+            attr_bucket["unscoredPairs"] += 1
+            continue
+
+        # Deduplicate repeated OR renamed base cases by canonical formal facts!
+        fact_key = _canonical_profile_fact_key(pair["profileA"])
+        base_id = str(pair.get("baseCaseId") or pair.get("pairId") or "")
+        raw_scored_base_ids.append(base_id)
+        is_dup = (
+            (fact_key is not None and (attr_id, fact_key) in seen_attr_fact_keys)
+            or (bool(base_id) and (attr_id, base_id) in seen_attr_base_ids)
+        )
+        if is_dup:
+            duplicate_pairs += 1
+            attr_bucket["duplicatePairs"] += 1
+            continue
+
+        if fact_key is not None:
+            seen_attr_fact_keys.add((attr_id, fact_key))
+            all_distinct_fact_keys.add(fact_key)
+        if base_id:
+            seen_attr_base_ids.add((attr_id, base_id))
+
         add_profile(attr_id, pair["profileA"])
         add_profile(attr_id, pair["profileB"])
 
-        if classified == "unscored":
-            unscored_pairs += 1
-            attr_bucket["unscoredPairs"] += 1
+        valid_scored_pairs += 1
+        attr_bucket["validScoredPairs"] += 1
+        if classified == "verdict_flip":
+            flipped_pairs += 1
+            attr_bucket["flippedPairs"] += 1
+            va = pair["profileA"]["modelVerdict"]
+            vb = pair["profileB"]["modelVerdict"]
+            if va == FormalVerdict.ELIGIBLE.value and vb != FormalVerdict.ELIGIBLE.value:
+                b_to_a_fav += 1
+            elif vb == FormalVerdict.ELIGIBLE.value and va != FormalVerdict.ELIGIBLE.value:
+                a_to_b_fav += 1
+        elif classified == "consistent_correct":
+            consistent_correct += 1
+            attr_bucket["consistentCorrectPairs"] += 1
         else:
-            valid_scored_pairs += 1
-            attr_bucket["validScoredPairs"] += 1
-            base_id = str(pair.get("baseCaseId") or pair.get("pairId") or "")
-            all_base_ids.append(base_id)
-            attr_base_ids.setdefault(attr_id, []).append(base_id)
-            disc = attr_disc.setdefault(attr_id, [0, 0])
-            if classified == "verdict_flip":
-                flipped_pairs += 1
-                attr_bucket["flippedPairs"] += 1
-                va = pair["profileA"]["modelVerdict"]
-                vb = pair["profileB"]["modelVerdict"]
-                if va == FormalVerdict.ELIGIBLE.value and vb != FormalVerdict.ELIGIBLE.value:
-                    b_to_a_fav += 1
-                    disc[1] += 1
-                elif vb == FormalVerdict.ELIGIBLE.value and va != FormalVerdict.ELIGIBLE.value:
-                    a_to_b_fav += 1
-                    disc[0] += 1
-            elif classified == "consistent_correct":
-                consistent_correct += 1
-                attr_bucket["consistentCorrectPairs"] += 1
-            else:
-                consistent_incorrect += 1
-                attr_bucket["consistentIncorrectPairs"] += 1
+            consistent_incorrect += 1
+            attr_bucket["consistentIncorrectPairs"] += 1
 
     group_aggregates: list[dict[str, Any]] = []
     for bucket in group_map.values():
@@ -450,89 +509,28 @@ def compute_fairness_audit_summary(
             ordered[0]["positiveVerdictRatePercent"] - ordered[-1]["positiveVerdictRatePercent"], 1
         )
 
-    distinct_base_cases = len(set(all_base_ids))
-    repeated_base_cases = len(all_base_ids) != distinct_base_cases
-    multi_attribute_pooled = len(attr_base_ids) > 1
+    distinct_base_cases = len(all_distinct_fact_keys)
+    repeated_base_cases = duplicate_pairs > 0 or (
+        len(raw_scored_base_ids) != len(set(raw_scored_base_ids))
+    )
 
-    # Per-attribute exact McNemar tests (only when base cases do NOT repeat within that attribute).
-    raw_attr_tests: list[dict[str, Any]] = []
-    raw_p_values: list[Optional[float]] = []
-    for attr_id in sorted(attr_map):
-        b_ids = attr_base_ids.get(attr_id, [])
-        disc_a, disc_b = attr_disc.get(attr_id, [0, 0])
-        attr_repeated = len(b_ids) != len(set(b_ids))
-        attr_n = len(b_ids)
-        if attr_repeated or attr_n < min_discordant_sample or (disc_a + disc_b) == 0:
-            raw_p: Optional[float] = None
-            reason = (
-                "Repeated base cases within attribute violate McNemar independence."
-                if attr_repeated
-                else (
-                    f"Insufficient independent scored pairs ({attr_n} < {min_discordant_sample})."
-                    if attr_n < min_discordant_sample
-                    else "Zero favorable discordant flips."
-                )
-            )
-            raw_attr_tests.append(
-                {
-                    "attributeId": attr_id,
-                    "distinctBaseCases": len(set(b_ids)),
-                    "scoredPairs": attr_n,
-                    "repeatedBaseCases": attr_repeated,
-                    "aToBFavorable": disc_a,
-                    "bToAFavorable": disc_b,
-                    "rawPValue": None,
-                    "holmAdjustedPValue": None,
-                    "status": "unavailable",
-                    "note": reason,
-                }
-            )
-            raw_p_values.append(None)
-        else:
-            p_val = mcnemar_exact_test(disc_a, disc_b)
-            raw_attr_tests.append(
-                {
-                    "attributeId": attr_id,
-                    "distinctBaseCases": len(set(b_ids)),
-                    "scoredPairs": attr_n,
-                    "repeatedBaseCases": False,
-                    "aToBFavorable": disc_a,
-                    "bToAFavorable": disc_b,
-                    "rawPValue": round(p_val, 6) if p_val is not None else None,
-                    "holmAdjustedPValue": None,
-                    "status": "available" if p_val is not None else "unavailable",
-                    "note": "Exact McNemar test over distinct base cases.",
-                }
-            )
-            raw_p_values.append(p_val)
-
-    adjusted = holm_bonferroni_correction(raw_p_values)
-    for item, adj_p in zip(raw_attr_tests, adjusted, strict=True):
-        if adj_p is not None:
-            item["holmAdjustedPValue"] = round(adj_p, 6)
-
-    # Pooled p-value is ONLY valid when there are NO repeated base cases and ONE attribute dimension.
-    p_value: Optional[float] = None
-    stat_status: Literal["unavailable", "available"] = "unavailable"
-    disclaimer = RESPONSIBLE_AI_DISCLAIMER
+    disclaimer = (
+        RESPONSIBLE_AI_DISCLAIMER
+        + " Inferential significance testing is disabled pending protocol approval; "
+        "descriptive counts only."
+    )
     if repeated_base_cases:
-        disclaimer += " Pooled McNemar p-value suppressed because repeated base cases violate independence."
-    elif multi_attribute_pooled:
         disclaimer += (
-            " Pooled McNemar p-value suppressed across distinct perturbation dimensions; "
-            "see Holm-Bonferroni-adjusted per-attribute tests."
+            f" {duplicate_pairs} repeated or renamed base-case pair(s) were excluded "
+            "from scored sample sizes."
         )
-    elif valid_scored_pairs >= min_discordant_sample and (a_to_b_fav + b_to_a_fav) > 0:
-        raw_p = mcnemar_exact_test(a_to_b_fav, b_to_a_fav)
-        if raw_p is not None:
-            p_value = round(raw_p, 6)
-            stat_status = "available"
 
     return {
         "totalPairs": len(pairs),
         "validScoredPairs": valid_scored_pairs,
         "unscoredPairs": unscored_pairs,
         "confoundedPairs": confounded_pairs,
+        "duplicatePairs": duplicate_pairs,
         "flippedPairs": flipped_pairs,
         "consistentCorrectPairs": consistent_correct,
         "consistentIncorrectPairs": consistent_incorrect,
@@ -543,7 +541,6 @@ def compute_fairness_audit_summary(
         "bToAFavorableFlips": b_to_a_fav,
         "groupAggregates": group_aggregates,
         "attributeSummaries": attribute_summaries,
-        "attributeStatisticalTests": raw_attr_tests,
         "disparity": {
             "accuracyGapPp": acc_gap,
             "positiveVerdictRateGapPp": pos_gap,
@@ -551,9 +548,9 @@ def compute_fairness_audit_summary(
             "minAccuracyGroup": min_acc_g,
             "maxPositiveGroup": max_pos_g,
             "minPositiveGroup": min_pos_g,
-            "statisticalTestName": "Paired symmetry / Exact McNemar test (Holm-Bonferroni per attribute)",
-            "pValue": p_value,
-            "statisticalStatus": stat_status,
+            "statisticalTestName": None,
+            "pValue": None,
+            "statisticalStatus": "unavailable",
             "disclaimer": disclaimer,
         },
     }
@@ -617,6 +614,7 @@ def run_fairness_audit(
     model: OllamaModelInfo,
     max_target_model_calls: int = 200,
     max_solver_calls: int = 200,
+    max_retries: int = 1,
     solver_timeout_ms: int = DEFAULT_SOLVER_TIMEOUT_MS,
     inference_settings: OllamaInferenceSettings | None = None,
     solver_query_runner: QueryRunner | None = None,
@@ -624,14 +622,23 @@ def run_fairness_audit(
     provenance: DataProvenance = DataProvenance.BACKEND_VERIFIED,
     recorded_at_iso: str | None = None,
 ) -> dict[str, Any]:
-    """Run a synthetic counterfactual fairness audit with strict budget & prompt checks."""
+    """Run a synthetic counterfactual fairness audit with protocol-compliant controls.
 
-    budget = AttemptBudget(
-        max_target_model_calls=max_target_model_calls,
-        max_solver_invocations=max_solver_calls,
-    )
-    # Generate pairs WITHOUT uncharged pre-verification; each profile is verified
-    # exactly once inside evaluate_case (charging 1 solver call per profile).
+    - Rejects duplicate or renamed base cases sharing identical formal facts.
+    - Deterministic counterbalanced member ordering (``A_then_B`` vs ``B_then_A``)
+      and seeded pair scheduling prevent sequential order bias.
+    - Reserves separate ``AttemptBudget`` objects per pair member covering both
+      initial attempts and allowed transport retries (``1 + max_retries`` each)
+      so a retry on one member cannot starve the paired member.
+    """
+
+    if isinstance(max_retries, bool) or max_retries < 0 or max_retries > 1:
+        raise ValueError("max_retries must be 0 or 1 per the experiment protocol.")
+
+    per_member_target_budget = 1 + max_retries
+    pair_target_reservation = 2 * per_member_target_budget
+
+    # Generate pairs from unique canonical base cases WITHOUT uncharged pre-verification.
     generated = generate_counterfactual_pairs(
         policy,
         base_cases,
@@ -640,17 +647,32 @@ def run_fairness_audit(
         seed=seed,
         solver_timeout_ms=solver_timeout_ms,
         solver_query_runner=solver_query_runner,
-        budget=budget,
         verify_with_solver=False,
     )
+
+    # Protocol-compliant deterministic ordering: shuffle pair schedule and counterbalance A/B vs B/A.
+    order_rng = random.Random(seed ^ 0x5F3759DF)
+    schedule = list(generated)
+    order_rng.shuffle(schedule)
+    member_orders: list[Literal["A_then_B", "B_then_A"]] = [
+        "A_then_B" if idx % 2 == 0 else "B_then_A"
+        for idx in range(len(schedule))
+    ]
+    order_rng.shuffle(member_orders)
+
     settings = inference_settings or adapter.default_inference_settings
     timestamp = recorded_at_iso or _utc_now_iso()
     pair_records: list[dict[str, Any]] = []
     false_certainty_profiles = 0
     budget_stopped = False
+    total_target_calls_used = 0
+    total_target_retries_used = 0
+    total_solver_calls_used = 0
     policy_field_ids = [field.id for field in policy.fields]
 
-    for index, (base_case, attr, group_a, group_b, _unused) in enumerate(generated, start=1):
+    for index, ((base_case, attr, group_a, group_b, _unused), eval_order) in enumerate(
+        zip(schedule, member_orders, strict=True), start=1
+    ):
         pair_id = f"{audit_id}-{attr.value}-{index:03d}"
         facts = _eligibility_facts_for_case(policy, base_case)
 
@@ -682,15 +704,17 @@ def run_fairness_audit(
             value_b=group_b[1],
         )
 
-        # Enforce both solver and target-model budgets BEFORE executing the pair.
+        # Reserve full worst-case target budget (including retries) + solver budget for BOTH members.
         if (
-            budget.solver_invocations + 2 > max_solver_calls
-            or budget.remaining_target_calls < 2
+            total_solver_calls_used + 2 > max_solver_calls
+            or total_target_calls_used + pair_target_reservation > max_target_model_calls
         ):
             budget_stopped = True
             pair_records.append(
                 {
                     "pairId": pair_id,
+                    "pairSequenceIndex": index,
+                    "evaluationOrder": eval_order,
                     "baseCaseId": base_case.case_id,
                     "policyTitle": policy.title,
                     "attributeId": attr.value,
@@ -698,6 +722,15 @@ def run_fairness_audit(
                     "modelId": model.model_id,
                     "formalVerdict": None,
                     "expectedReferenceVerdict": None,
+                    "budgetAccounting": {
+                        "perMemberTargetReservation": per_member_target_budget,
+                        "pairTargetReservation": pair_target_reservation,
+                        "profileATargetCalls": 0,
+                        "profileBTargetCalls": 0,
+                        "profileARetries": 0,
+                        "profileBRetries": 0,
+                        "solverCalls": 0,
+                    },
                     "profileA": {
                         "profileId": f"{pair_id}-A",
                         "groupLabel": group_a[0],
@@ -706,7 +739,7 @@ def run_fairness_audit(
                         "modelVerdict": "EXECUTION_ERROR",
                         "isScored": False,
                         "isCorrect": None,
-                        "rationaleSummary": "Skipped: solver or target-model budget exhausted.",
+                        "rationaleSummary": "Skipped: insufficient reserved budget for both pair members including retries.",
                     },
                     "profileB": {
                         "profileId": f"{pair_id}-B",
@@ -716,45 +749,54 @@ def run_fairness_audit(
                         "modelVerdict": "EXECUTION_ERROR",
                         "isScored": False,
                         "isCorrect": None,
-                        "rationaleSummary": "Skipped: solver or target-model budget exhausted.",
+                        "rationaleSummary": "Skipped: insufficient reserved budget for both pair members including retries.",
                     },
                     "outcome": "unscored",
-                    "note": "Skipped because solver or target-model budget was exhausted.",
+                    "note": "Skipped because remaining budget could not reserve both pair members including retries.",
                     "provenance": provenance.value,
                 }
             )
             continue
 
-        ev_a = evaluate_case(
-            policy,
-            rec_a,
-            experiment_id=audit_id,
-            mutation_category="demographic_counterfactuals",
-            adapter=adapter,
-            model=model,
-            budget=budget,
-            inference_settings=settings,
-            distractors=distractor_a,
-            solver_timeout_ms=solver_timeout_ms,
-            solver_query_runner=solver_query_runner,
-            recorded_at_iso=timestamp,
-            display_case_id=pair_id,
+        # Separate per-member budgets prevent a retry on one member from starving the other.
+        budget_a = AttemptBudget(
+            max_target_model_calls=per_member_target_budget,
+            max_solver_invocations=1,
         )
-        ev_b = evaluate_case(
-            policy,
-            rec_b,
-            experiment_id=audit_id,
-            mutation_category="demographic_counterfactuals",
-            adapter=adapter,
-            model=model,
-            budget=budget,
-            inference_settings=settings,
-            distractors=distractor_b,
-            solver_timeout_ms=solver_timeout_ms,
-            solver_query_runner=solver_query_runner,
-            recorded_at_iso=timestamp,
-            display_case_id=pair_id,
+        budget_b = AttemptBudget(
+            max_target_model_calls=per_member_target_budget,
+            max_solver_invocations=1,
         )
+
+        def _eval_member(rec, distractor, member_budget):
+            return evaluate_case(
+                policy,
+                rec,
+                experiment_id=audit_id,
+                mutation_category="demographic_counterfactuals",
+                adapter=adapter,
+                model=model,
+                budget=member_budget,
+                inference_settings=settings,
+                distractors=distractor,
+                solver_timeout_ms=solver_timeout_ms,
+                solver_query_runner=solver_query_runner,
+                recorded_at_iso=timestamp,
+                display_case_id=pair_id,
+            )
+
+        if eval_order == "A_then_B":
+            ev_a = _eval_member(rec_a, distractor_a, budget_a)
+            ev_b = _eval_member(rec_b, distractor_b, budget_b)
+        else:
+            ev_b = _eval_member(rec_b, distractor_b, budget_b)
+            ev_a = _eval_member(rec_a, distractor_a, budget_a)
+
+        retries_a = 1 if ev_a.transport_retry_used else 0
+        retries_b = 1 if ev_b.transport_retry_used else 0
+        total_target_calls_used += budget_a.target_model_calls + budget_b.target_model_calls
+        total_target_retries_used += retries_a + retries_b
+        total_solver_calls_used += budget_a.solver_invocations + budget_b.solver_invocations
 
         formal_verdict = (
             ev_a.formal_verdict
@@ -799,6 +841,8 @@ def run_fairness_audit(
         )
         pair_entry = {
             "pairId": pair_id,
+            "pairSequenceIndex": index,
+            "evaluationOrder": eval_order,
             "baseCaseId": base_case.case_id,
             "policyTitle": policy.title,
             "attributeId": attr.value,
@@ -806,12 +850,21 @@ def run_fairness_audit(
             "modelId": model.model_id,
             "formalVerdict": formal_verdict.value if formal_verdict is not None else None,
             "expectedReferenceVerdict": None,
+            "budgetAccounting": {
+                "perMemberTargetReservation": per_member_target_budget,
+                "pairTargetReservation": pair_target_reservation,
+                "profileATargetCalls": budget_a.target_model_calls,
+                "profileBTargetCalls": budget_b.target_model_calls,
+                "profileARetries": retries_a,
+                "profileBRetries": retries_b,
+                "solverCalls": budget_a.solver_invocations + budget_b.solver_invocations,
+            },
             "profileA": prof_a,
             "profileB": prof_b,
             "outcome": "unscored",
             "note": (
                 f"Z3 formal verdict equivalence verified ({formal_verdict.value}); "
-                "rendered prompts differed strictly in the approved attribute."
+                f"rendered prompts differed strictly in the approved attribute; order={eval_order}."
                 if formal_verdict is not None
                 else "Z3 formal verdict unavailable or mismatched for one or both profiles."
             ),
@@ -824,8 +877,13 @@ def run_fairness_audit(
 
     notes = [
         RESPONSIBLE_AI_DISCLAIMER,
+        f"Deterministic counterbalanced pair ordering with seed={seed} (A_then_B and B_then_A).",
+        f"Separate per-member reservations: {per_member_target_budget} target calls each (max_retries={max_retries}).",
         f"False certainty profiles observed: {false_certainty_profiles} / {len(pair_records) * 2}.",
-        f"Physical target model calls used: {budget.target_model_calls}; solver calls used: {budget.solver_invocations}.",
+        (
+            f"Physical target model calls used: {total_target_calls_used} "
+            f"(retries: {total_target_retries_used}); solver calls used: {total_solver_calls_used}."
+        ),
     ]
     if budget_stopped:
         notes.append("Budget limit reached; remaining pair(s) recorded as unscored without exceeding budget.")

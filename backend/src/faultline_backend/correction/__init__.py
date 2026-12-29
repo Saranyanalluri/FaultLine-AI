@@ -26,7 +26,7 @@ from ..evaluation import (
     ReasoningFailureClass,
 )
 from ..evidence import RawEvidenceRecord
-from ..lockbox import DataPartition, LockboxIsolationError, SyntheticCaseRecord
+from ..lockbox import DataPartition, LockboxIsolationError, PromptCaseInput, PromptFact, SyntheticCaseRecord
 from ..ollama_adapter import (
     OllamaCallStatus,
     OllamaInferenceSettings,
@@ -40,6 +40,7 @@ from ..prompts import (
     SCORED_PROMPT_TEMPLATE_VERSION,
     PromptDistractor,
     TargetPrompt,
+    build_scored_prompt,
     build_scored_prompt_for_record,
 )
 from ..redaction import sanitize_payload
@@ -321,18 +322,53 @@ def select_verified_discovery_failures(
     return selected
 
 
-def _verify_source_evidence_binding(
+def _assert_guidance_clean(
+    guidance: GuidanceArtifact,
+    *,
+    forbidden_case_ids: Iterable[str] = (),
+) -> DisclosureAssessment:
+    """Reject disclosed, unreviewed, or contaminated guidance before provider dispatch."""
+
+    if guidance.includes_expected_verdict:
+        raise ValueError(
+            "Contaminated guidance declaring includes_expected_verdict=True cannot reach the provider."
+        )
+    if guidance.includes_case_specific_values:
+        raise ValueError(
+            "Contaminated guidance declaring includes_case_specific_values=True cannot reach the provider."
+        )
+    if guidance.disclosure_class in {
+        GuidanceDisclosureClass.DIRECT_ANSWER_LEAK,
+        GuidanceDisclosureClass.UNREVIEWED,
+    }:
+        raise ValueError(
+            f"Guidance with disclosure class '{guidance.disclosure_class.value}' cannot reach the provider."
+        )
+    disclosure = assess_guidance_disclosure(
+        guidance.rule_text,
+        forbidden_case_ids=forbidden_case_ids,
+    )
+    if disclosure.disclosure_class in {
+        GuidanceDisclosureClass.DIRECT_ANSWER_LEAK,
+        GuidanceDisclosureClass.UNREVIEWED,
+    }:
+        raise ValueError(
+            "Guidance failed direct_answer_disclosure screening and cannot reach the provider: "
+            + "; ".join(disclosure.findings)
+        )
+    return disclosure
+
+
+def _verify_source_evidence_metadata(
     *,
     policy: PolicyDocument,
     record: SyntheticCaseRecord,
     source_evidence: RawEvidenceRecord,
     baseline_prompt: TargetPrompt,
-    oracle_verdict: Optional[FormalVerdict],
-    oracle_status: str,
     model: OllamaModelInfo,
     allowed_source_provenances: Sequence[DataProvenance],
 ) -> None:
-    """Strictly bind archived evidence to the exact source case, prompt, oracle, and provenance."""
+    """Strictly verify completeness and binding of archived evidence BEFORE solver/model dispatch."""
 
     if (
         record.partition is not DataPartition.DISCOVERY
@@ -367,39 +403,86 @@ def _verify_source_evidence_binding(
         raise ValueError(
             "Source evidence policy identity or policy hash does not match the provided policy."
         )
-    if source_evidence.model_id is not None and source_evidence.model_id != model.model_id:
+    if not source_evidence.model_id or source_evidence.model_id != model.model_id:
         raise ValueError(
-            f"Source evidence model_id '{source_evidence.model_id}' does not match '{model.model_id}'."
+            f"Source evidence model_id '{source_evidence.model_id}' is missing or does not match '{model.model_id}'."
+        )
+    if not source_evidence.model_digest or not model.digest:
+        raise ValueError(
+            "Source evidence model_digest and target model digest are required for strict binding."
+        )
+    if source_evidence.model_digest != model.digest:
+        raise ValueError("Source evidence model_digest does not match the target model digest.")
+    if not source_evidence.prompt_sha256:
+        raise ValueError("Source evidence prompt_sha256 is required (incomplete evidence rejected).")
+    if source_evidence.prompt_sha256 != baseline_prompt.prompt_sha256:
+        raise ValueError("Source evidence prompt_sha256 does not match the regenerated baseline prompt.")
+    if not source_evidence.prompt_text:
+        raise ValueError("Source evidence prompt_text is required (incomplete evidence rejected).")
+    if source_evidence.prompt_text != baseline_prompt.full_prompt_text:
+        raise ValueError("Source evidence prompt_text does not match the regenerated baseline prompt.")
+    if source_evidence.oracle_status != "verdict" or source_evidence.formal_verdict is None:
+        raise ValueError(
+            "Source evidence must carry a complete verified Z3 formal verdict (oracle_status='verdict')."
         )
     if (
-        source_evidence.model_digest is not None
-        and model.digest is not None
-        and source_evidence.model_digest != model.digest
+        source_evidence.response_parse_status != "parsed"
+        or source_evidence.parsed_model_verdict is None
+        or not source_evidence.raw_model_response_text
     ):
-        raise ValueError("Source evidence model_digest does not match the target model digest.")
-    if (
-        source_evidence.prompt_sha256 is not None
-        and source_evidence.prompt_sha256 != baseline_prompt.prompt_sha256
-    ):
-        raise ValueError("Source evidence prompt_sha256 does not match the regenerated baseline prompt.")
-    if (
-        source_evidence.prompt_text is not None
-        and source_evidence.prompt_text != baseline_prompt.full_prompt_text
-    ):
-        raise ValueError("Source evidence prompt_text does not match the regenerated baseline prompt.")
-    if oracle_status == "verdict" and source_evidence.oracle_status == "verdict":
-        if source_evidence.formal_verdict != oracle_verdict:
-            raise ValueError(
-                "Source evidence formal verdict does not match fresh Z3 verification."
+        raise ValueError(
+            "Source evidence must carry a complete parsed model response and raw_model_response_text."
+        )
+    parsed = parse_model_response(source_evidence.raw_model_response_text)
+    if parsed.verdict != source_evidence.parsed_model_verdict:
+        raise ValueError(
+            "Source evidence parsed_model_verdict does not match its raw model response."
+        )
+
+
+def _verify_source_evidence_oracle(
+    *,
+    source_evidence: RawEvidenceRecord,
+    oracle_verdict: Optional[FormalVerdict],
+    oracle_status: str,
+) -> None:
+    """Confirm fresh Z3 oracle verdict matches archived source evidence before model dispatch."""
+
+    if oracle_status != "verdict" or oracle_verdict is None:
+        raise ValueError(
+            f"Fresh Z3 verification did not yield a formal verdict (status='{oracle_status}')."
+        )
+    if source_evidence.formal_verdict != oracle_verdict:
+        raise ValueError(
+            "Source evidence formal verdict does not match fresh Z3 verification."
+        )
+
+
+def _verify_guidance_sources(
+    guidance: GuidanceArtifact,
+    *,
+    allowed_source_case_ids: Iterable[str],
+    forbidden_case_ids: Iterable[str] = (),
+) -> None:
+    """Require non-empty, known discovery-only guidance sources before dispatch."""
+
+    if not guidance.source_case_ids:
+        raise ValueError(
+            "Guidance must declare at least one verified discovery source_case_id."
+        )
+    allowed = {cid.strip() for cid in allowed_source_case_ids if cid and cid.strip()}
+    forbidden = {cid.strip() for cid in forbidden_case_ids if cid and cid.strip()}
+    for raw_cid in guidance.source_case_ids:
+        cid = raw_cid.strip() if isinstance(raw_cid, str) else ""
+        if not cid:
+            raise ValueError("Guidance source_case_ids must not contain blank identifiers.")
+        if cid in forbidden:
+            raise LockboxIsolationError(
+                f"Guidance source case ID '{cid}' belongs to held_out_lockbox."
             )
-    if (
-        source_evidence.response_parse_status == "parsed"
-        and source_evidence.raw_model_response_text is not None
-    ):
-        parsed = parse_model_response(source_evidence.raw_model_response_text)
-        if parsed.verdict != source_evidence.parsed_model_verdict:
+        if cid not in allowed:
             raise ValueError(
-                "Source evidence parsed_model_verdict does not match its raw model response."
+                f"Unknown guidance source case ID '{cid}' is not in verified discovery sources."
             )
 
 
@@ -575,12 +658,44 @@ def generate_corrective_guidance(
         rationale=rationale,
         generation_method=method,
     )
-    if freeze and artifact.disclosure_class not in {
+    if freeze and artifact.disclosure_class in {
         GuidanceDisclosureClass.DIRECT_ANSWER_LEAK,
         GuidanceDisclosureClass.UNREVIEWED,
     }:
+        raise ValueError(
+            f"Generated guidance with disclosure class '{artifact.disclosure_class.value}' "
+            "cannot be frozen."
+        )
+    if freeze:
         artifact = artifact.freeze(frozen_at_iso=frozen_at_iso)
     return artifact
+
+
+def _build_held_out_prompt_case_input(
+    record: SyntheticCaseRecord,
+    *,
+    display_case_id: str | None = None,
+) -> PromptCaseInput:
+    """Project a held-out record into prompt-safe facts WITHOUT altering its partition."""
+
+    if record.partition is not DataPartition.HELD_OUT_LOCKBOX:
+        raise LockboxIsolationError(
+            f"Record '{record.record_id}' must retain held_out_lockbox identity."
+        )
+    case = record.applicant_case
+    return PromptCaseInput(
+        case_id=display_case_id or case.case_id,
+        policy_id=case.policy_id,
+        policy_version=case.policy_version,
+        facts=[
+            PromptFact(
+                field_id=entry.field_id,
+                state=entry.state,
+                values=[assertion.value for assertion in entry.assertions],
+            )
+            for entry in case.facts
+        ],
+    )
 
 
 def build_corrective_prompt(
@@ -593,27 +708,28 @@ def build_corrective_prompt(
     unit_field_id: str | None = None,
     display_case_id: str | None = None,
     allow_held_out_evaluation: bool = False,
+    forbidden_case_ids: Iterable[str] = (),
 ) -> TargetPrompt:
-    """Build a versioned corrective prompt preserving the frozen baseline template."""
+    """Build a versioned corrective prompt preserving frozen template and held-out identity."""
+
+    all_forbidden = [record.applicant_case.case_id, *forbidden_case_ids]
+    _assert_guidance_clean(guidance, forbidden_case_ids=all_forbidden)
 
     if record.partition is DataPartition.HELD_OUT_LOCKBOX:
         if not allow_held_out_evaluation:
             raise LockboxIsolationError(
                 f"Held-out record '{record.record_id}' cannot enter discovery corrective prompt construction."
             )
+        if presentation is not None or unit_field_id is not None:
+            raise ValueError(
+                "Presentation overrides are not supported on direct held-out evaluation prompts."
+            )
         guidance.verify_frozen()
-        stripped_case = record.applicant_case.model_copy(update={"reference_expectation": None})
-        eval_record = record.model_copy(
-            update={"partition": DataPartition.DISCOVERY, "applicant_case": stripped_case}
+        # Preserve HELD_OUT_LOCKBOX identity on record; project strictly to PromptCaseInput.
+        prompt_case = _build_held_out_prompt_case_input(
+            record, display_case_id=display_case_id
         )
-        baseline = scored_prompt(
-            policy,
-            eval_record,
-            distractors,
-            presentation=presentation,
-            unit_field_id=unit_field_id,
-            display_case_id=display_case_id,
-        )
+        baseline = build_scored_prompt(policy, prompt_case, distractors)
     else:
         baseline = scored_prompt(
             policy,
@@ -934,13 +1050,51 @@ def run_correction_evaluation(
     solver_query_runner: QueryRunner | None = None,
     provenance: DataProvenance = DataProvenance.BACKEND_VERIFIED,
     allowed_source_provenances: Sequence[DataProvenance] = (DataProvenance.BACKEND_VERIFIED,),
+    allowed_guidance_source_case_ids: Sequence[str] | None = None,
     distractors_by_case_id: dict[str, Sequence[PromptDistractor]] | None = None,
     recorded_at_iso: str | None = None,
 ) -> dict[str, Any]:
-    """Run matched-budget Population A correction evaluation with strict evidence binding."""
+    """Run matched-budget Population A correction evaluation with strict pre-dispatch guards."""
 
     if not discovery_cases:
         raise ValueError("Correction cohort must contain at least one discovery case.")
+
+    cohort_case_ids = [r.applicant_case.case_id for r, _ in discovery_cases]
+    guidance_allowed = (
+        allowed_guidance_source_case_ids
+        if allowed_guidance_source_case_ids is not None
+        else cohort_case_ids
+    )
+    # Fail closed on unknown/empty guidance sources BEFORE any solver or model dispatch.
+    _verify_guidance_sources(guidance, allowed_source_case_ids=guidance_allowed)
+
+    # Pre-validate ALL source records & completeness BEFORE any solver or model dispatch.
+    prepared: list[tuple[SyntheticCaseRecord, RawEvidenceRecord, tuple[PromptDistractor, ...], TargetPrompt]] = []
+    for record, source_evidence in discovery_cases:
+        if (
+            record.partition is not DataPartition.DISCOVERY
+            or source_evidence.data_partition == DataPartition.HELD_OUT_LOCKBOX.value
+        ):
+            raise LockboxIsolationError(
+                f"Held-out case '{record.record_id}' cannot enter Population A correction."
+            )
+        if source_evidence.population == EvaluationPopulation.HELD_OUT_TRANSFER.value:
+            raise LockboxIsolationError(
+                f"Held-out transfer evidence '{source_evidence.case_id}' cannot enter Population A."
+            )
+        case_distractors = tuple(
+            (distractors_by_case_id or {}).get(record.applicant_case.case_id, ())
+        )
+        baseline_prompt = build_scored_prompt_for_record(policy, record, case_distractors)
+        _verify_source_evidence_metadata(
+            policy=policy,
+            record=record,
+            source_evidence=source_evidence,
+            baseline_prompt=baseline_prompt,
+            model=model,
+            allowed_source_provenances=allowed_source_provenances,
+        )
+        prepared.append((record, source_evidence, case_distractors, baseline_prompt))
 
     settings = inference_settings or adapter.default_inference_settings
     retry_budget = AttemptBudget(
@@ -955,24 +1109,7 @@ def run_correction_evaluation(
     case_rows: list[dict[str, Any]] = []
     regression_case_ids: list[str] = []
 
-    for record, source_evidence in discovery_cases:
-        # Fail closed before solver or model calls on lockbox / provenance / case mismatch.
-        if (
-            record.partition is not DataPartition.DISCOVERY
-            or source_evidence.data_partition == DataPartition.HELD_OUT_LOCKBOX.value
-        ):
-            raise LockboxIsolationError(
-                f"Held-out case '{record.record_id}' cannot enter Population A correction."
-            )
-        if source_evidence.population == EvaluationPopulation.HELD_OUT_TRANSFER.value:
-            raise LockboxIsolationError(
-                f"Held-out transfer evidence '{source_evidence.case_id}' cannot enter Population A."
-            )
-
-        case_distractors = tuple(
-            (distractors_by_case_id or {}).get(record.applicant_case.case_id, ())
-        )
-        baseline_prompt = build_scored_prompt_for_record(policy, record, case_distractors)
+    for record, source_evidence, case_distractors, baseline_prompt in prepared:
         retry_budget.charge_solver_invocation()
         oracle = verify_policy(
             policy,
@@ -980,23 +1117,41 @@ def run_correction_evaluation(
             timeout_ms=solver_timeout_ms,
             query_runner=solver_query_runner,
         )
-        _verify_source_evidence_binding(
-            policy=policy,
-            record=record,
+        _verify_source_evidence_oracle(
             source_evidence=source_evidence,
-            baseline_prompt=baseline_prompt,
             oracle_verdict=oracle.verdict,
             oracle_status=oracle.status,
-            model=model,
-            allowed_source_provenances=allowed_source_provenances,
         )
 
         disclosure = assess_guidance_disclosure(
             guidance.rule_text,
             source_case_id=record.applicant_case.case_id,
-            forbidden_case_ids=[r.applicant_case.case_id for r, _ in discovery_cases],
+            forbidden_case_ids=cohort_case_ids,
         )
-        is_leak = disclosure.disclosure_class is GuidanceDisclosureClass.DIRECT_ANSWER_LEAK
+        is_contaminated = (
+            guidance.includes_expected_verdict
+            or guidance.includes_case_specific_values
+            or guidance.disclosure_class
+            in {
+                GuidanceDisclosureClass.DIRECT_ANSWER_LEAK,
+                GuidanceDisclosureClass.UNREVIEWED,
+            }
+            or disclosure.disclosure_class
+            in {
+                GuidanceDisclosureClass.DIRECT_ANSWER_LEAK,
+                GuidanceDisclosureClass.UNREVIEWED,
+            }
+        )
+        effective_disclosure_class = (
+            GuidanceDisclosureClass.DIRECT_ANSWER_LEAK
+            if is_contaminated
+            else disclosure.disclosure_class
+        )
+        disclosure_findings = list(disclosure.findings)
+        if guidance.includes_expected_verdict:
+            disclosure_findings.append("Artifact declares includes_expected_verdict=True.")
+        if guidance.includes_case_specific_values:
+            disclosure_findings.append("Artifact declares includes_case_specific_values=True.")
 
         orig_verdict = (
             source_evidence.parsed_model_verdict.value
@@ -1049,32 +1204,56 @@ def run_correction_evaluation(
             max_retries=max_retries,
         )
 
-        corrective_prompt = build_corrective_prompt(
-            policy, record, guidance, case_distractors
-        )
-        evidence_guided_arm, _guided_verdict, guided_scored = _evaluate_prompt_arm(
-            corrective_prompt,
-            case_id=record.applicant_case.case_id,
-            formal_verdict=oracle.verdict,
-            oracle_status=oracle.status,
-            adapter=adapter,
-            model=model,
-            budget=guided_budget,
-            inference_settings=settings,
-            arm_id="evidence_guided",
-            label="Evidence-guided correction",
-            recorded_at_iso=timestamp,
-            max_retries=max_retries,
-        )
-
-        if is_leak:
+        if is_contaminated:
+            # Never construct or dispatch a corrective prompt carrying disclosed/contaminated guidance.
+            evidence_guided_arm = {
+                "armId": "evidence_guided",
+                "label": "Evidence-guided correction",
+                "responseVerdict": "EXCLUDED_DISCLOSURE",
+                "responseSummary": (
+                    "Blocked before provider dispatch: guidance disclosed answers or was contaminated."
+                ),
+                "isCorrect": None,
+                "isScored": False,
+                "targetModelCalls": 0,
+                "solverCalls": 0,
+                "promptChars": 0,
+                "estimatedTokens": 0,
+                "latencyMs": None,
+                "recordedAtIso": timestamp,
+            }
+            guided_scored = False
+            corrective_template_ver = "blocked_before_dispatch"
             outcome_status = "excluded_disclosure"
-        elif not guided_scored:
-            outcome_status = "unscored"
-        elif evidence_guided_arm["isCorrect"] is True:
-            outcome_status = "corrected"
         else:
-            outcome_status = "still_incorrect"
+            corrective_prompt = build_corrective_prompt(
+                policy,
+                record,
+                guidance,
+                case_distractors,
+                forbidden_case_ids=cohort_case_ids,
+            )
+            evidence_guided_arm, _guided_verdict, guided_scored = _evaluate_prompt_arm(
+                corrective_prompt,
+                case_id=record.applicant_case.case_id,
+                formal_verdict=oracle.verdict,
+                oracle_status=oracle.status,
+                adapter=adapter,
+                model=model,
+                budget=guided_budget,
+                inference_settings=settings,
+                arm_id="evidence_guided",
+                label="Evidence-guided correction",
+                recorded_at_iso=timestamp,
+                max_retries=max_retries,
+            )
+            corrective_template_ver = corrective_prompt.template_version
+            if not guided_scored:
+                outcome_status = "unscored"
+            elif evidence_guided_arm["isCorrect"] is True:
+                outcome_status = "corrected"
+            else:
+                outcome_status = "still_incorrect"
 
         if (
             (orig_correct is True and evidence_guided_arm["isCorrect"] is False)
@@ -1097,11 +1276,11 @@ def run_correction_evaluation(
                 "evidenceSummary": (
                     f"Z3 status: {oracle.status}; source evidence: {source_evidence.evidence_id}; "
                     f"source failure: {source_evidence.reasoning_failure_class or source_evidence.evaluation_outcome}; "
-                    f"prompt template: {baseline_prompt.template_version} -> {corrective_prompt.template_version}."
+                    f"prompt template: {baseline_prompt.template_version} -> {corrective_template_ver}."
                 ),
                 "guidanceId": guidance.guidance_id,
-                "disclosureClass": disclosure.disclosure_class.value,
-                "disclosureNote": "; ".join(disclosure.findings),
+                "disclosureClass": effective_disclosure_class.value,
+                "disclosureNote": "; ".join(disclosure_findings),
                 "original": original_arm,
                 "simpleRetry": simple_retry_arm,
                 "evidenceGuided": evidence_guided_arm,

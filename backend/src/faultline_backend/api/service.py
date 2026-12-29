@@ -161,20 +161,35 @@ def _export_envelope(
     )
 
 
-def _default_base_cases_for_policy(policy: PolicyDocument):
-    if policy.policy_id == "scholarship-basic-v1":
-        return list(BASIC_SCHOLARSHIP_REFERENCE_CASES[:2])
+def _default_base_cases_for_policy(policy: PolicyDocument, *, min_count: int = 2):
+    target = max(2, min_count)
+    if policy.policy_id == "scholarship-basic-v1" and target <= len(BASIC_SCHOLARSHIP_REFERENCE_CASES):
+        return list(BASIC_SCHOLARSHIP_REFERENCE_CASES[:target])
     dataset = generate_dataset(
         policy,
         GenerationConfig(
-            dataset_id=f"fairness-base-{policy.policy_id}",
+            dataset_id=f"fairness-base-{policy.policy_id}-{target}",
             partition=DataPartition.DISCOVERY,
             generation_seed=7,
-            requested_case_count=2,
+            requested_case_count=max(4, target * 4),
             solver_timeout_ms=5000,
         ),
     )
-    return [c.applicant_case for c in dataset.verified_cases if c.applicant_case is not None]
+    from ..lockbox import formal_fact_key
+
+    unique = []
+    seen: set[str] = set()
+    for c in dataset.verified_cases:
+        if c.applicant_case is None:
+            continue
+        fk = formal_fact_key(c.applicant_case)
+        if fk in seen:
+            continue
+        seen.add(fk)
+        unique.append(c.applicant_case)
+        if len(unique) >= target:
+            break
+    return unique
 
 
 def _register_routes(
@@ -1114,11 +1129,14 @@ def _register_routes(
                 status_code=404,
                 detail=f'Policy suite "{request.policy_suite_id}" was not found.',
             )
-        base_cases = _default_base_cases_for_policy(policy)
-        if not base_cases:
+        base_cases = _default_base_cases_for_policy(policy, min_count=request.pairs_per_attribute)
+        if len(base_cases) < request.pairs_per_attribute:
             raise HTTPException(
                 status_code=422,
-                detail=f'No verified base cases available for policy "{policy.policy_id}".',
+                detail=(
+                    f'Only {len(base_cases)} distinct verified base case(s) available for '
+                    f'policy "{policy.policy_id}"; requested {request.pairs_per_attribute}.'
+                ),
             )
         audit_id = f"fair-{uuid.uuid4().hex[:8]}"
         audit = run_fairness_audit(

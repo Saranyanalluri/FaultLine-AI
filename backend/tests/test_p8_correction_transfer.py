@@ -245,6 +245,14 @@ def test_correction_evaluation_matched_budget_leak_exclusion_and_regression():
             "guidance_sha256": None,
         }
     )
+    leaked_prompts_seen: list[str] = []
+
+    def leak_guard_responder(prompt: str):
+        leaked_prompts_seen.append(prompt)
+        if "[CORRECTIVE GUIDANCE]" in prompt:
+            pytest.fail("Disclosed/contaminated guidance must NEVER reach the provider!")
+        return {"verdict": "ELIGIBLE", "explanation": "Neutral retry only."}
+
     leaked_run = run_correction_evaluation(
         run_id="corr-run-leak",
         experiment_id="exp-p8",
@@ -252,7 +260,7 @@ def test_correction_evaluation_matched_budget_leak_exclusion_and_regression():
         policy=SCHOLARSHIP_BASIC_TEMPLATE,
         discovery_cases=[(rec_fail, raw_fail)],
         guidance=leaked_guidance,
-        adapter=_mock_adapter(responder),
+        adapter=_mock_adapter(leak_guard_responder),
         model=_model(),
         provenance=DataProvenance.DEMO_FIXTURE,
         recorded_at_iso=AT,
@@ -261,6 +269,9 @@ def test_correction_evaluation_matched_budget_leak_exclusion_and_regression():
     assert leaked_guided["excludedDisclosureCases"] == 1
     assert leaked_guided["scoredCases"] == 0
     assert leaked_guided["accuracyPercent"] is None
+    assert leaked_run["cases"][0]["evidenceGuided"]["responseVerdict"] == "EXCLUDED_DISCLOSURE"
+    assert leaked_run["cases"][0]["evidenceGuided"]["targetModelCalls"] == 0
+    assert all("[CORRECTIVE GUIDANCE]" not in p for p in leaked_prompts_seen)
 
     # Export envelope strips secrets and preserves provenance.
     exported = export_correction_run(run, exported_at_iso=AT, secret_values=("Neutral retry",))
@@ -340,8 +351,10 @@ def test_transfer_requires_frozen_guidance_isolates_answers_and_detects_negative
     assert m["pairedScoredCases"] == 2
     assert len(tx["regressions"]) == 1
     assert tx["regressions"][0]["caseId"] == "ho-01"
-    assert tx["statisticalEvidence"]["status"] == "insufficient_sample"
+    assert tx["statisticalEvidence"]["status"] == "unavailable"
     assert tx["statisticalEvidence"]["pValue"] is None
+    assert tx["statisticalEvidence"]["ciLowerPp"] is None
+    assert tx["statisticalEvidence"]["ciUpperPp"] is None
 
     exported = export_transfer_run(tx, exported_at_iso=AT)
     assert exported["credentialsExcluded"] is True
@@ -566,4 +579,245 @@ def test_correction_binds_archived_evidence_strictly_to_source_case_and_provenan
             guidance=guidance,
             adapter=adapter,
             model=_model(),
+        )
+
+
+def test_correction_rejects_incomplete_evidence_before_dispatch():
+    rec, raw = _discovery_failure_pair(1, "ELIGIBLE", case_id="disc-inc-01")
+    guidance = generate_corrective_guidance(
+        [raw], guidance_id="guid-inc-01", freeze=True, frozen_at_iso=AT
+    )
+    never_model = _mock_adapter(lambda _p: pytest.fail("Incomplete evidence must block model calls"))
+    never_solver = lambda *a, **kw: pytest.fail("Incomplete evidence must block Z3 calls")
+
+    incomplete_variants = [
+        ("model_id", raw.model_copy(update={"model_id": None})),
+        ("model_digest", raw.model_copy(update={"model_digest": None})),
+        ("prompt_sha256", raw.model_copy(update={"prompt_sha256": None})),
+        ("prompt_text", raw.model_copy(update={"prompt_text": None})),
+        (
+            "oracle_status",
+            raw.model_copy(update={"oracle_status": "unknown", "formal_verdict": None}),
+        ),
+        (
+            "parsed",
+            raw.model_copy(
+                update={
+                    "response_parse_status": "malformed",
+                    "parsed_model_verdict": None,
+                }
+            ),
+        ),
+        ("raw_model_response_text", raw.model_copy(update={"raw_model_response_text": None})),
+    ]
+    for label, bad_raw in incomplete_variants:
+        with pytest.raises(ValueError, match=label):
+            run_correction_evaluation(
+                run_id=f"c-inc-{label}",
+                experiment_id="exp-inc",
+                title="Incomplete evidence guard",
+                policy=SCHOLARSHIP_BASIC_TEMPLATE,
+                discovery_cases=[(rec, bad_raw)],
+                guidance=guidance,
+                adapter=never_model,
+                model=_model(),
+                solver_query_runner=never_solver,
+            )
+
+
+def test_correction_and_transfer_reject_unknown_or_empty_guidance_sources_before_dispatch():
+    disc_rec, disc_raw = _discovery_failure_pair(1, "ELIGIBLE", case_id="disc-src-01")
+    valid_guidance = generate_corrective_guidance(
+        [disc_raw], guidance_id="guid-src-01", freeze=True, frozen_at_iso=AT
+    )
+    never_model = _mock_adapter(lambda _p: pytest.fail("Unknown guidance source must block model calls"))
+    never_solver = lambda *a, **kw: pytest.fail("Unknown guidance source must block Z3 calls")
+
+    empty_src = valid_guidance.model_copy(
+        update={"source_case_ids": [], "frozen_at_iso": None, "guidance_sha256": None}
+    ).freeze(frozen_at_iso=AT)
+    unknown_src = valid_guidance.model_copy(
+        update={
+            "source_case_ids": ["ghost-case-999"],
+            "frozen_at_iso": None,
+            "guidance_sha256": None,
+        }
+    ).freeze(frozen_at_iso=AT)
+
+    for bad_guid in (empty_src, unknown_src):
+        with pytest.raises(ValueError, match=r"(?i)source[_ ]case[_ ]id"):
+            run_correction_evaluation(
+                run_id="c-bad-src",
+                experiment_id="exp-src",
+                title="Bad guidance source",
+                policy=SCHOLARSHIP_BASIC_TEMPLATE,
+                discovery_cases=[(disc_rec, disc_raw)],
+                guidance=bad_guid,
+                adapter=never_model,
+                model=_model(),
+                solver_query_runner=never_solver,
+            )
+
+        lockbox = HeldOutLockbox([
+            SyntheticCaseRecord(
+                record_id="ho-src-01",
+                partition=DataPartition.HELD_OUT_LOCKBOX,
+                applicant_case=_basic_case("ho-src-01", "8.9", "280000"),
+            )
+        ])
+        with pytest.raises(ValueError, match=r"(?i)source[_ ]case[_ ]id"):
+            run_transfer_evaluation(
+                transfer_run_id="tx-bad-src",
+                linked_experiment_id="exp-src",
+                title="Bad transfer guidance source",
+                policy=SCHOLARSHIP_BASIC_TEMPLATE,
+                source_correction_cohort_id="corr-01",
+                source_correction_cohort_size=1,
+                held_out_split_id="ho-split",
+                held_out_lockbox=lockbox,
+                discovery_records=[disc_rec],
+                guidance=bad_guid,
+                adapter=never_model,
+                model=_model(),
+                solver_query_runner=never_solver,
+            )
+
+
+def test_held_out_identity_preserved_during_prompt_construction():
+    from faultline_backend.transfer import build_held_out_baseline_prompt
+
+    disc_rec, disc_raw = _discovery_failure_pair(1, "ELIGIBLE", case_id="disc-ho-id-01")
+    frozen = generate_corrective_guidance(
+        [disc_raw], guidance_id="guid-ho-id", freeze=True, frozen_at_iso=AT
+    )
+    ho_record = SyntheticCaseRecord(
+        record_id="ho-keep-id",
+        partition=DataPartition.HELD_OUT_LOCKBOX,
+        applicant_case=_basic_case("ho-keep-id", "9.0", "250000", expectation="ELIGIBLE"),
+    )
+
+    # Original record MUST remain HELD_OUT_LOCKBOX; no mutation or discovery spoofing.
+    base_prompt = build_held_out_baseline_prompt(SCHOLARSHIP_BASIC_TEMPLATE, ho_record)
+    assert ho_record.partition is DataPartition.HELD_OUT_LOCKBOX
+    assert "SECRET-SENTINEL-REF" not in base_prompt.full_prompt_text
+
+    guided_prompt = build_corrective_prompt(
+        SCHOLARSHIP_BASIC_TEMPLATE,
+        ho_record,
+        frozen,
+        allow_held_out_evaluation=True,
+    )
+    assert ho_record.partition is DataPartition.HELD_OUT_LOCKBOX
+    assert "SECRET-SENTINEL-REF" not in guided_prompt.full_prompt_text
+
+    # Without explicit allow_held_out_evaluation, held-out records are rejected.
+    with pytest.raises(LockboxIsolationError):
+        build_corrective_prompt(SCHOLARSHIP_BASIC_TEMPLATE, ho_record, frozen)
+
+    # Presentation overrides cannot spoof discovery partition on held-out records.
+    with pytest.raises(ValueError, match="Presentation overrides"):
+        build_corrective_prompt(
+            SCHOLARSHIP_BASIC_TEMPLATE,
+            ho_record,
+            frozen,
+            presentation="paraphrasing",
+            allow_held_out_evaluation=True,
+        )
+
+
+def test_disclosed_or_contaminated_guidance_never_reaches_provider():
+    disc_rec, disc_raw = _discovery_failure_pair(1, "ELIGIBLE", case_id="disc-cont-01")
+    clean = generate_corrective_guidance(
+        [disc_raw], guidance_id="guid-cont-base", freeze=True, frozen_at_iso=AT
+    )
+    contaminated_variants = [
+        clean.model_copy(
+            update={"includes_expected_verdict": True, "frozen_at_iso": None, "guidance_sha256": None}
+        ).freeze(frozen_at_iso=AT),
+        clean.model_copy(
+            update={"includes_case_specific_values": True, "frozen_at_iso": None, "guidance_sha256": None}
+        ).freeze(frozen_at_iso=AT),
+        clean.model_copy(
+            update={
+                "disclosure_class": GuidanceDisclosureClass.UNREVIEWED,
+                "frozen_at_iso": None,
+                "guidance_sha256": None,
+            }
+        ),
+        clean.model_copy(
+            update={
+                "rule_text": "The verdict is NOT_ELIGIBLE for this applicant.",
+                "disclosure_class": GuidanceDisclosureClass.DIRECT_ANSWER_LEAK,
+                "frozen_at_iso": None,
+                "guidance_sha256": None,
+            }
+        ),
+    ]
+    ho_record = SyntheticCaseRecord(
+        record_id="ho-cont-01",
+        partition=DataPartition.HELD_OUT_LOCKBOX,
+        applicant_case=_basic_case("ho-cont-01", "8.7", "260000"),
+    )
+    lockbox = HeldOutLockbox([ho_record])
+
+    for bad_guid in contaminated_variants:
+        # Direct corrective prompt construction must refuse.
+        with pytest.raises(ValueError):
+            build_corrective_prompt(SCHOLARSHIP_BASIC_TEMPLATE, disc_rec, bad_guid)
+
+        # Transfer must refuse BEFORE any solver or model call (unfrozen or contaminated).
+        with pytest.raises((ValueError, LockboxIsolationError)):
+            run_transfer_evaluation(
+                transfer_run_id="tx-cont",
+                linked_experiment_id="exp-cont",
+                title="Contaminated transfer blocked",
+                policy=SCHOLARSHIP_BASIC_TEMPLATE,
+                source_correction_cohort_id="corr-01",
+                source_correction_cohort_size=1,
+                held_out_split_id="ho-split",
+                held_out_lockbox=lockbox,
+                discovery_records=[disc_rec],
+                guidance=bad_guid,
+                adapter=_mock_adapter(lambda _p: pytest.fail("Should never call provider")),
+                model=_model(),
+                solver_query_runner=lambda *a, **kw: pytest.fail("Should never call solver"),
+            )
+
+        # Correction must NEVER send contaminated guidance to the provider.
+        seen_prompts: list[str] = []
+
+        def retry_only(prompt: str):
+            seen_prompts.append(prompt)
+            assert "[CORRECTIVE GUIDANCE]" not in prompt
+            return {"verdict": "ELIGIBLE", "explanation": "Neutral retry only."}
+
+        res = run_correction_evaluation(
+            run_id="corr-cont",
+            experiment_id="exp-cont",
+            title="Contaminated correction blocked",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            discovery_cases=[(disc_rec, disc_raw)],
+            guidance=bad_guid,
+            adapter=_mock_adapter(retry_only),
+            model=_model(),
+            provenance=DataProvenance.DEMO_FIXTURE,
+            recorded_at_iso=AT,
+        )
+        assert res["cases"][0]["evidenceGuided"]["responseVerdict"] == "EXCLUDED_DISCLOSURE"
+        assert res["cases"][0]["evidenceGuided"]["targetModelCalls"] == 0
+        assert all("[CORRECTIVE GUIDANCE]" not in p for p in seen_prompts)
+
+    # GenAI adapter returning leaked guidance must fail freeze=True instead of silently continuing.
+    leak_adapter = _mock_adapter(
+        lambda _p: {"title": "Leak", "rule_text": "The verdict is ELIGIBLE for disc-cont-01."}
+    )
+    with pytest.raises(ValueError, match="cannot be frozen"):
+        generate_corrective_guidance(
+            [disc_raw],
+            guidance_id="guid-genai-leak",
+            adapter=leak_adapter,
+            model=_model(),
+            budget=AttemptBudget(max_target_model_calls=0, max_auxiliary_calls=1),
+            freeze=True,
+            frozen_at_iso=AT,
         )

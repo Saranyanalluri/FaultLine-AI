@@ -21,8 +21,11 @@ from ..correction import (
     CORRECTIVE_PROMPT_TEMPLATE_VERSION,
     GuidanceArtifact,
     GuidanceDisclosureClass,
+    _assert_guidance_clean,
+    _build_held_out_prompt_case_input,
     _evaluate_prompt_arm,
     _normalize_frontend_category,
+    _verify_guidance_sources,
     assess_guidance_disclosure,
     build_corrective_prompt,
 )
@@ -41,7 +44,7 @@ from ..ollama_adapter import (
 )
 from ..oracle import DEFAULT_SOLVER_TIMEOUT_MS, QueryRunner, verify_policy
 from ..policy import PolicyDocument
-from ..prompts import SCORED_PROMPT_TEMPLATE_VERSION, build_scored_prompt_for_record
+from ..prompts import SCORED_PROMPT_TEMPLATE_VERSION, build_scored_prompt
 from ..redaction import sanitize_payload
 from ..statistics import (
     DEFAULT_MIN_PAIRED_SAMPLE,
@@ -202,20 +205,14 @@ def run_leakage_checks(
     ]
 
 
-def _prompt_safe_held_out_record(record: SyntheticCaseRecord) -> SyntheticCaseRecord:
-    """Create a prompt-safe view stripping reference expectations before prompt rendering."""
+def build_held_out_baseline_prompt(
+    policy: PolicyDocument,
+    record: SyntheticCaseRecord,
+):
+    """Build a scored held-out evaluation prompt while preserving HELD_OUT_LOCKBOX identity."""
 
-    if record.partition is not DataPartition.HELD_OUT_LOCKBOX:
-        raise LockboxIsolationError(
-            f"Record '{record.record_id}' must belong to held_out_lockbox for Population B transfer."
-        )
-    stripped_case = record.applicant_case.model_copy(update={"reference_expectation": None})
-    return record.model_copy(
-        update={
-            "partition": DataPartition.DISCOVERY,
-            "applicant_case": stripped_case,
-        }
-    )
+    prompt_case = _build_held_out_prompt_case_input(record)
+    return build_scored_prompt(policy, prompt_case)
 
 
 def run_transfer_evaluation(
@@ -260,6 +257,19 @@ def run_transfer_evaluation(
             raise LockboxIsolationError(
                 f"Discovery record '{disc.record_id}' must belong to DataPartition.DISCOVERY."
             )
+
+    # Reject unknown/empty guidance sources and contaminated guidance BEFORE any solver or model call.
+    discovery_ids = {r.applicant_case.case_id for r in discovery_records}
+    held_out_ids = {r.applicant_case.case_id for r in held_out_records}
+    _verify_guidance_sources(
+        guidance,
+        allowed_source_case_ids=discovery_ids,
+        forbidden_case_ids=held_out_ids,
+    )
+    try:
+        _assert_guidance_clean(guidance, forbidden_case_ids=held_out_ids)
+    except ValueError as exc:
+        raise LockboxIsolationError(str(exc)) from exc
 
     # Fail-closed isolation checks before ANY solver or target-model call.
     assert_disjoint_splits(discovery_records, held_out_records)
@@ -316,13 +326,13 @@ def run_transfer_evaluation(
             query_runner=solver_query_runner,
         )
 
-        prompt_record = _prompt_safe_held_out_record(h_record)
-        baseline_prompt = build_scored_prompt_for_record(policy, prompt_record)
+        baseline_prompt = build_held_out_baseline_prompt(policy, h_record)
         guided_prompt = build_corrective_prompt(
             policy,
             h_record,
             guidance,
             allow_held_out_evaluation=True,
+            forbidden_case_ids=held_out_ids,
         )
 
         base_arm, base_verdict, base_scored = _evaluate_prompt_arm(
@@ -501,6 +511,7 @@ def export_transfer_run(
 __all__ = [
     "CRITICAL_LEAKAGE_CHECK_IDS",
     "TRANSFER_SCHEMA_VERSION",
+    "build_held_out_baseline_prompt",
     "export_transfer_run",
     "run_leakage_checks",
     "run_transfer_evaluation",

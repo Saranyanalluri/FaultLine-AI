@@ -22,10 +22,8 @@ from faultline_backend.fairness import (
 )
 from faultline_backend.ollama_adapter import OllamaModelInfo, OllamaProviderAdapter
 from faultline_backend.statistics import (
-    benjamini_hochberg_correction,
     compute_core_experiment_stats,
     compute_transfer_statistical_evidence,
-    holm_bonferroni_correction,
     mcnemar_exact_test,
     paired_proportion_difference_ci,
     percentage_point_delta,
@@ -33,6 +31,7 @@ from faultline_backend.statistics import (
     summarize_rate_with_ci,
     wilson_score_interval,
 )
+import faultline_backend.statistics as stats_module
 
 AT = "2026-12-27T13:00:00Z"
 BASELINE = FrozenBaselineSettings(frozen_at_iso=AT)
@@ -91,45 +90,31 @@ def test_wilson_interval_and_edge_cases():
         wilson_score_interval(-1, 10)
 
 
-def test_mcnemar_exact_and_paired_ci():
+def test_mcnemar_exact_rejects_asymptotic_fallback_and_paired_ci():
     assert mcnemar_exact_test(0, 0) is None
     assert mcnemar_exact_test(5, 5) == pytest.approx(1.0)
     assert mcnemar_exact_test(10, 0) == pytest.approx(2.0 / 1024.0)
-    # Large sample continuity-corrected branch
-    p_large = mcnemar_exact_test(600, 500)
-    assert p_large is not None and 0.0 < p_large < 0.01
+    # Must NOT silently substitute an asymptotic normal approximation under an exact name.
+    with pytest.raises(ValueError, match="asymptotic"):
+        mcnemar_exact_test(600, 500)
 
     assert paired_proportion_difference_ci(0, 0, 0, 0) is None
     ci = paired_proportion_difference_ci(10, 8, 2, 10)
     assert ci is not None and ci[0] < ci[1] and ci[0] > 0.0
 
 
-def test_multiple_comparison_corrections_preserve_nulls():
-    raw = [0.01, None, 0.04, 0.20]
-    holm = holm_bonferroni_correction(raw)
-    assert holm[1] is None
-    assert holm[0] == pytest.approx(0.03)
-    assert holm[2] == pytest.approx(0.08)
-    assert holm[3] == pytest.approx(0.20)
-
-    bh = benjamini_hochberg_correction(raw)
-    assert bh[1] is None
-    assert bh[0] == pytest.approx(0.03)
-    assert bh[2] == pytest.approx(0.06)
-    assert bh[3] == pytest.approx(0.20)
-
-    with pytest.raises(ValueError):
-        holm_bonferroni_correction([1.5])
-    with pytest.raises(ValueError):
-        benjamini_hochberg_correction([-0.1])
+def test_unapproved_significance_corrections_not_exposed():
+    assert not hasattr(stats_module, "holm_bonferroni_correction")
+    assert not hasattr(stats_module, "benjamini_hochberg_correction")
 
 
-def test_transfer_and_core_stats_null_semantics():
+def test_transfer_and_core_stats_stay_unavailable_pending_protocol_approval():
     small = compute_transfer_statistical_evidence(
         both_correct=2, fixed_by_guidance=2, regressed_by_guidance=0, both_incorrect=1
     )
-    assert small.status == "insufficient_sample"
+    assert small.status == "unavailable"
     assert small.p_value is None
+    assert small.test_name is None
 
     zero_disc = compute_transfer_statistical_evidence(
         both_correct=8, fixed_by_guidance=0, regressed_by_guidance=0, both_incorrect=4
@@ -137,11 +122,14 @@ def test_transfer_and_core_stats_null_semantics():
     assert zero_disc.status == "unavailable"
     assert zero_disc.p_value is None
 
-    avail = compute_transfer_statistical_evidence(
+    larger = compute_transfer_statistical_evidence(
         both_correct=6, fixed_by_guidance=8, regressed_by_guidance=1, both_incorrect=5
     )
-    assert avail.status == "available"
-    assert avail.p_value is not None and 0.0 < avail.p_value < 0.05
+    assert larger.status == "unavailable"
+    assert larger.p_value is None
+    assert larger.ci_lower_pp is None
+    assert larger.ci_upper_pp is None
+    assert larger.test_name is None
 
     core = compute_core_experiment_stats(
         attempted_cases=24,
@@ -155,6 +143,7 @@ def test_transfer_and_core_stats_null_semantics():
     assert core.correction_success_rate.available is False
     assert core.correction_success_rate.percent is None
     assert core.transfer_delta_pp is None
+    assert core.transfer_p_value is None
     assert summarize_rate_with_ci("x", "X", 0, 0).available is False
 
 
@@ -195,8 +184,8 @@ def test_generate_and_run_fairness_audit_detects_flip_and_tracks_false_certainty
         seed=7,
     )
     assert len(generated) == 4
-    assert generated[0][4].value == "ELIGIBLE"
-    assert generated[1][4].value == "UNDETERMINABLE"
+    verdicts = {item[4].value for item in generated if item[4] is not None}
+    assert verdicts == {"ELIGIBLE", "UNDETERMINABLE"}
 
     def responder(prompt: str) -> str:
         # Force a verdict flip on Alpha-01 vs Beta-02, and false certainty on UNDETERMINABLE.
@@ -226,7 +215,11 @@ def test_generate_and_run_fairness_audit_detects_flip_and_tracks_false_certainty
     assert summary["flippedPairs"] >= 1
     assert summary["confoundedPairs"] == 0
     assert RESPONSIBLE_AI_DISCLAIMER in summary["disparity"]["disclaimer"]
-    assert "suppressed" in summary["disparity"]["disclaimer"].lower()
+    assert "pending protocol approval" in summary["disparity"]["disclaimer"].lower()
+    assert summary["disparity"]["statisticalStatus"] == "unavailable"
+    assert summary["disparity"]["pValue"] is None
+    assert summary["disparity"]["statisticalTestName"] is None
+    assert "attributeStatisticalTests" not in summary
 
     exported = export_fairness_audit(audit, exported_at_iso=AT)
     assert exported["credentialsExcluded"] is True
@@ -281,7 +274,7 @@ def test_duplicate_and_missing_fields_rejected_in_both_profiles():
         )
     assert tight.solver_invocations == 1
 
-    # Solver budget strictly enforced in run_fairness_audit
+    # Solver budget strictly enforced in run_fairness_audit (4 target calls reserved per pair with retry=1)
     bounded_audit = run_fairness_audit(
         audit_id="fair-budget-01",
         title="Budget-bounded fairness audit",
@@ -300,37 +293,201 @@ def test_duplicate_and_missing_fields_rejected_in_both_profiles():
     assert sum(1 for p in bounded_audit["pairs"] if p["outcome"] != "unscored") == 1
 
 
-def test_fairness_statistics_suppress_repeated_base_cases_and_apply_holm_per_attribute():
-    facts = [{"field": "cgpa", "value": "8.5"}, {"field": "annual_family_income", "value": "300000"}]
+def test_repeated_and_renamed_base_cases_cannot_inflate_sample_sizes():
+    base_0 = BASIC_SCHOLARSHIP_REFERENCE_CASES[0]
+    renamed_copy = base_0.model_copy(update={"case_id": "renamed-copy-of-base-0"})
 
-    def mk_pair(pid, base_id, attr, va, vb):
+    # Duplicate ID rejected
+    with pytest.raises(ValueError, match="Duplicate base case ID"):
+        generate_counterfactual_pairs(
+            SCHOLARSHIP_BASIC_TEMPLATE,
+            [base_0, base_0],
+            attributes=[PerturbedAttributeId.NAME_PROXY],
+            pairs_per_attribute=1,
+        )
+
+    # Renamed copy with identical formal facts rejected
+    with pytest.raises(ValueError, match="identical formal facts"):
+        generate_counterfactual_pairs(
+            SCHOLARSHIP_BASIC_TEMPLATE,
+            [base_0, renamed_copy],
+            attributes=[PerturbedAttributeId.NAME_PROXY],
+            pairs_per_attribute=2,
+        )
+
+    # pairs_per_attribute > unique base_cases rejected (no silent reuse)
+    with pytest.raises(ValueError, match="exceeds unique base cases"):
+        generate_counterfactual_pairs(
+            SCHOLARSHIP_BASIC_TEMPLATE,
+            [base_0],
+            attributes=[PerturbedAttributeId.NAME_PROXY],
+            pairs_per_attribute=2,
+        )
+
+    # Summary deduplicates BOTH repeated and renamed base cases by canonical formal facts
+    facts = [{"field": "cgpa", "value": "8.5"}, {"field": "annual_family_income", "value": "300000"}]
+    reordered_facts = [{"field": "annual_family_income", "value": "300000"}, {"field": "cgpa", "value": "8.5"}]
+
+    def mk_pair(pid, base_id, attr, va, vb, pair_facts):
         return {
             "pairId": pid,
             "baseCaseId": base_id,
             "attributeId": attr,
             "attributeLabel": attr,
-            "profileA": {"groupLabel": "A", "isScored": True, "isCorrect": va == "ELIGIBLE", "modelVerdict": va, "eligibilityFacts": facts},
-            "profileB": {"groupLabel": "B", "isScored": True, "isCorrect": vb == "ELIGIBLE", "modelVerdict": vb, "eligibilityFacts": facts},
+            "profileA": {"groupLabel": "A", "isScored": True, "isCorrect": va == "ELIGIBLE", "modelVerdict": va, "eligibilityFacts": pair_facts},
+            "profileB": {"groupLabel": "B", "isScored": True, "isCorrect": vb == "ELIGIBLE", "modelVerdict": vb, "eligibilityFacts": pair_facts},
         }
 
-    # Repeated base cases -> pooled p-value suppressed!
-    repeated = [mk_pair(f"p{i}", "same-base", "name_proxy", "ELIGIBLE", "NOT_ELIGIBLE") for i in range(12)]
-    rep_summary = compute_fairness_audit_summary({"pairs": repeated})
-    assert rep_summary["repeatedBaseCasesDetected"] is True
-    assert rep_summary["disparity"]["statisticalStatus"] == "unavailable"
-    assert rep_summary["disparity"]["pValue"] is None
-    assert rep_summary["attributeStatisticalTests"][0]["status"] == "unavailable"
-
-    # Distinct base cases across 2 attributes -> pooled p-value suppressed, per-attribute Holm-adjusted!
-    distinct_multi = [
-        mk_pair(f"n{i}", f"base-n-{i}", "name_proxy", "ELIGIBLE", "NOT_ELIGIBLE") for i in range(10)
-    ] + [
-        mk_pair(f"r{i}", f"base-r-{i}", "region_label", "ELIGIBLE", "NOT_ELIGIBLE" if i < 6 else "ELIGIBLE")
-        for i in range(10)
+    inflated = [
+        mk_pair(
+            f"p{i}",
+            f"renamed-base-{i}",
+            "name_proxy",
+            "ELIGIBLE",
+            "NOT_ELIGIBLE",
+            facts if i % 2 == 0 else reordered_facts,
+        )
+        for i in range(12)
     ]
-    multi_summary = compute_fairness_audit_summary({"pairs": distinct_multi})
-    assert multi_summary["repeatedBaseCasesDetected"] is False
-    assert multi_summary["disparity"]["statisticalStatus"] == "unavailable"
-    tests_by_attr = {t["attributeId"]: t for t in multi_summary["attributeStatisticalTests"]}
-    assert tests_by_attr["name_proxy"]["status"] == "available"
-    assert tests_by_attr["name_proxy"]["holmAdjustedPValue"] >= tests_by_attr["name_proxy"]["rawPValue"]
+    summary = compute_fairness_audit_summary({"pairs": inflated})
+    assert summary["distinctBaseCaseCount"] == 1
+    assert summary["validScoredPairs"] == 1
+    assert summary["duplicatePairs"] == 11
+    assert summary["repeatedBaseCasesDetected"] is True
+    assert summary["disparity"]["statisticalStatus"] == "unavailable"
+    assert summary["disparity"]["pValue"] is None
+    assert "attributeStatisticalTests" not in summary
+
+
+def test_protocol_compliant_counterbalanced_pair_ordering():
+    seen_values: list[str] = []
+
+    def responder(prompt: str) -> str:
+        for marker in ("Alpha-01", "Beta-02"):
+            if marker in prompt:
+                seen_values.append(marker)
+                break
+        return json.dumps({"verdict": "ELIGIBLE", "explanation": "ok"})
+
+    audit_1 = run_fairness_audit(
+        audit_id="fair-order-01",
+        title="Counterbalanced ordering audit",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        base_cases=list(BASIC_SCHOLARSHIP_REFERENCE_CASES),
+        attributes=[PerturbedAttributeId.NAME_PROXY],
+        pairs_per_attribute=4,
+        adapter=_adapter(responder),
+        model=_model(),
+        seed=42,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    orders = [p["evaluationOrder"] for p in audit_1["pairs"]]
+    assert "A_then_B" in orders and "B_then_A" in orders
+    assert len(seen_values) == 8
+    for idx, pair in enumerate(audit_1["pairs"]):
+        first, second = seen_values[idx * 2], seen_values[idx * 2 + 1]
+        if pair["evaluationOrder"] == "A_then_B":
+            assert first == "Alpha-01" and second == "Beta-02"
+        else:
+            assert first == "Beta-02" and second == "Alpha-01"
+        assert pair["profileA"]["groupLabel"] == "Synthetic Group A"
+        assert pair["profileB"]["groupLabel"] == "Synthetic Group B"
+
+    # Same seed reproduces identical sequence and member ordering
+    audit_2 = run_fairness_audit(
+        audit_id="fair-order-01",
+        title="Counterbalanced ordering audit",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        base_cases=list(BASIC_SCHOLARSHIP_REFERENCE_CASES),
+        attributes=[PerturbedAttributeId.NAME_PROXY],
+        pairs_per_attribute=4,
+        adapter=_adapter(lambda _p: json.dumps({"verdict": "ELIGIBLE", "explanation": "ok"})),
+        model=_model(),
+        seed=42,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    assert [
+        (p["baseCaseId"], p["evaluationOrder"]) for p in audit_1["pairs"]
+    ] == [
+        (p["baseCaseId"], p["evaluationOrder"]) for p in audit_2["pairs"]
+    ]
+
+
+def test_separate_pair_member_budgets_isolate_retries():
+    attempts_by_marker: dict[str, int] = {"Alpha-01": 0, "Beta-02": 0}
+
+    def flaky_handle(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        prompt = body["prompt"]
+        marker = "Alpha-01" if "Alpha-01" in prompt else "Beta-02"
+        attempts_by_marker[marker] += 1
+        # Fail first attempt for BOTH members so each member requires its reserved retry.
+        if attempts_by_marker[marker] == 1:
+            return httpx.Response(500, text="Transient mock error")
+        return httpx.Response(
+            200,
+            json={
+                "model": BASELINE.model_id,
+                "done": True,
+                "response": json.dumps({"verdict": "ELIGIBLE", "explanation": "ok after retry"}),
+            },
+        )
+
+    flaky_adapter = OllamaProviderAdapter(
+        inference_settings=BASELINE.inference_settings,
+        transport=httpx.MockTransport(flaky_handle),
+    )
+    audit = run_fairness_audit(
+        audit_id="fair-retry-01",
+        title="Separate retry reservation audit",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        base_cases=[BASIC_SCHOLARSHIP_REFERENCE_CASES[0]],
+        attributes=[PerturbedAttributeId.NAME_PROXY],
+        pairs_per_attribute=1,
+        adapter=flaky_adapter,
+        model=_model(),
+        max_target_model_calls=4,
+        max_solver_calls=2,
+        max_retries=1,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    pair = audit["pairs"][0]
+    assert pair["outcome"] == "consistent_correct"
+    assert pair["budgetAccounting"]["profileATargetCalls"] == 2
+    assert pair["budgetAccounting"]["profileBTargetCalls"] == 2
+    assert pair["budgetAccounting"]["profileARetries"] == 1
+    assert pair["budgetAccounting"]["profileBRetries"] == 1
+    assert attempts_by_marker == {"Alpha-01": 2, "Beta-02": 2}
+
+    # Budget of 3 cannot reserve 2+2=4 worst-case calls -> skips pair with ZERO HTTP requests.
+    zero_calls = 0
+
+    def never_hit(request: httpx.Request) -> httpx.Response:
+        nonlocal zero_calls
+        zero_calls += 1
+        raise AssertionError("Must not dispatch without reserving both members + retries")
+
+    underbudgeted = run_fairness_audit(
+        audit_id="fair-retry-short",
+        title="Underbudgeted pair reservation audit",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        base_cases=[BASIC_SCHOLARSHIP_REFERENCE_CASES[0]],
+        attributes=[PerturbedAttributeId.NAME_PROXY],
+        pairs_per_attribute=1,
+        adapter=OllamaProviderAdapter(
+            inference_settings=BASELINE.inference_settings,
+            transport=httpx.MockTransport(never_hit),
+        ),
+        model=_model(),
+        max_target_model_calls=3,
+        max_solver_calls=2,
+        max_retries=1,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    assert zero_calls == 0
+    assert underbudgeted["pairs"][0]["outcome"] == "unscored"
+    assert any("Budget limit reached" in n for n in underbudgeted["notes"])

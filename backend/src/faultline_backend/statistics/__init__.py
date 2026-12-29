@@ -1,16 +1,17 @@
-"""Deterministic statistical analysis helpers for FaultLine AI (P9).
+"""Deterministic descriptive statistics helpers for FaultLine AI (P9).
 
 All calculations use the Python standard library (``math`` and
 ``statistics.NormalDist``) so Windows CPU-only environments require no heavy
-scientific dependencies. Insufficient or non-independent evidence always
-returns ``None`` or ``status='unavailable'`` / ``'insufficient_sample'`` rather
-than fabricated values.
+scientific dependencies. Per ``EXPERIMENT_PROTOCOL.md`` sections 6 and 8,
+inferential significance tests, p-value policies, and confidence-interval
+thresholds remain pending protocol decisions, so transfer/experiment summaries
+report ``status='unavailable'`` and ``p_value=None`` rather than emitting
+unapproved significance tests.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
 from statistics import NormalDist
 from typing import Literal, Optional
 
@@ -126,10 +127,11 @@ def _binomial_tail_two_sided(k: int, n: int) -> float:
 
 
 def mcnemar_exact_test(fixed: int, regressed: int) -> Optional[float]:
-    """Two-sided exact McNemar test p-value for paired binary outcomes.
+    """Two-sided exact binomial McNemar calculation (``n <= 1000`` only).
 
-    Returns ``None`` when there are zero discordant pairs (``fixed + regressed == 0``)
-    so no p-value is fabricated from absent signal.
+    Raises ``ValueError`` for ``fixed + regressed > 1000`` rather than silently
+    substituting an asymptotic approximation under an ``exact`` function name.
+    Returns ``None`` when there are zero discordant pairs.
     """
 
     b = _require_non_negative_int(fixed, "fixed")
@@ -137,12 +139,12 @@ def mcnemar_exact_test(fixed: int, regressed: int) -> Optional[float]:
     n = b + c
     if n == 0:
         return None
-    if n <= 1000:
-        return _binomial_tail_two_sided(min(b, c), n)
-    z = (abs(b - c) - 1.0) / math.sqrt(n)
-    if z <= 0.0:
-        return 1.0
-    return min(1.0, math.erfc(z / math.sqrt(2.0)))
+    if n > 1000:
+        raise ValueError(
+            "Exact binomial McNemar calculation supports at most 1000 discordant pairs; "
+            "asymptotic approximations are not returned under this function name."
+        )
+    return _binomial_tail_two_sided(min(b, c), n)
 
 
 def paired_proportion_difference_ci(
@@ -171,56 +173,6 @@ def paired_proportion_difference_ci(
     lower = max(-100.0, (diff - z * se) * 100.0)
     upper = min(100.0, (diff + z * se) * 100.0)
     return (round(lower, 2), round(upper, 2))
-
-
-def holm_bonferroni_correction(p_values: Sequence[float | None]) -> list[Optional[float]]:
-    """Holm-Bonferroni step-down family-wise error rate adjustment."""
-
-    indexed = [
-        (idx, _require_p_value(val, idx))
-        for idx, val in enumerate(p_values)
-        if val is not None
-    ]
-    m = len(indexed)
-    result: list[Optional[float]] = [None] * len(p_values)
-    if m == 0:
-        return result
-
-    ordered = sorted(indexed, key=lambda item: item[1])
-    running_max = 0.0
-    for rank, (orig_idx, p_val) in enumerate(ordered):
-        adjusted = min(1.0, (m - rank) * p_val)
-        running_max = max(running_max, adjusted)
-        result[orig_idx] = min(1.0, round(running_max, 6))
-    return result
-
-
-def benjamini_hochberg_correction(p_values: Sequence[float | None]) -> list[Optional[float]]:
-    """Benjamini-Hochberg false discovery rate (FDR) adjustment."""
-
-    indexed = [
-        (idx, _require_p_value(val, idx))
-        for idx, val in enumerate(p_values)
-        if val is not None
-    ]
-    m = len(indexed)
-    result: list[Optional[float]] = [None] * len(p_values)
-    if m == 0:
-        return result
-
-    ordered = sorted(indexed, key=lambda item: item[1])
-    adjusted_values = [0.0] * m
-    running_min = 1.0
-    for rank_rev in range(m - 1, -1, -1):
-        rank = rank_rev + 1
-        p_val = ordered[rank_rev][1]
-        q_val = min(1.0, (m / rank) * p_val)
-        running_min = min(running_min, q_val)
-        adjusted_values[rank_rev] = min(1.0, round(running_min, 6))
-
-    for (orig_idx, _), q_val in zip(ordered, adjusted_values, strict=True):
-        result[orig_idx] = q_val
-    return result
 
 
 class RateWithInterval(FaultLineModel):
@@ -308,66 +260,46 @@ def compute_transfer_statistical_evidence(
     min_paired_sample: int = DEFAULT_MIN_PAIRED_SAMPLE,
     confidence: float = DEFAULT_CONFIDENCE_LEVEL,
 ) -> TransferStatisticalSummary:
-    """Compute paired statistical evidence for a 2x2 held-out transfer matrix."""
+    """Return honest unavailable inferential status per EXPERIMENT_PROTOCOL §6/§8.
+
+    Significance tests, p-value policies, and confidence-interval thresholds
+    remain pending protocol decisions. Descriptive paired counts and signed
+    percentage-point deltas are preserved without emitting unapproved p-values
+    or confidence intervals.
+    """
 
     a = _require_non_negative_int(both_correct, "both_correct")
     b = _require_non_negative_int(fixed_by_guidance, "fixed_by_guidance")
     c = _require_non_negative_int(regressed_by_guidance, "regressed_by_guidance")
     d = _require_non_negative_int(both_incorrect, "both_incorrect")
-    conf = _require_confidence(confidence)
-    min_n = _require_non_negative_int(min_paired_sample, "min_paired_sample")
+    _require_confidence(confidence)
+    _require_non_negative_int(min_paired_sample, "min_paired_sample")
 
     paired_scored = a + b + c + d
-    if paired_scored == 0 or paired_scored < min_n:
+    if paired_scored == 0:
         return TransferStatisticalSummary(
-            status="insufficient_sample",
-            test_name="Exact McNemar two-sided test",
+            status="unavailable",
+            test_name=None,
             p_value=None,
             confidence_level_percent=None,
             ci_lower_pp=None,
             ci_upper_pp=None,
             effect_size_label=None,
-            note=(
-                f"Paired sample size ({paired_scored}) is below the minimum threshold "
-                f"({min_n}) for inferential testing; descriptive counts only."
-            ),
+            note="No paired scored cases; inferential testing is pending protocol approval.",
         )
 
-    p_val = mcnemar_exact_test(b, c)
-    ci = paired_proportion_difference_ci(a, b, c, d, confidence=conf)
     delta_pp = round(((b - c) / paired_scored) * 100.0, 1)
-
-    if p_val is None:
-        return TransferStatisticalSummary(
-            status="unavailable",
-            test_name="Exact McNemar two-sided test",
-            p_value=None,
-            confidence_level_percent=round(conf * 100.0, 1),
-            ci_lower_pp=ci[0] if ci else None,
-            ci_upper_pp=ci[1] if ci else None,
-            effect_size_label=f"{delta_pp:+.1f} pp (0 discordant pairs)",
-            note=(
-                f"Zero discordant pairs out of {paired_scored} paired scored cases; "
-                "exact McNemar p-value is unavailable."
-            ),
-        )
-
-    odds_ratio_note = (
-        f"{b} fixed vs. {c} regressed ({delta_pp:+.1f} pp, n={paired_scored})"
-    )
     return TransferStatisticalSummary(
-        status="available",
-        test_name="Exact McNemar two-sided test"
-        if (b + c) <= 1000
-        else "McNemar continuity-corrected test",
-        p_value=round(p_val, 6),
-        confidence_level_percent=round(conf * 100.0, 1),
-        ci_lower_pp=ci[0] if ci else None,
-        ci_upper_pp=ci[1] if ci else None,
-        effect_size_label=odds_ratio_note,
+        status="unavailable",
+        test_name=None,
+        p_value=None,
+        confidence_level_percent=None,
+        ci_lower_pp=None,
+        ci_upper_pp=None,
+        effect_size_label=f"{b} fixed vs. {c} regressed ({delta_pp:+.1f} pp, n={paired_scored})",
         note=(
-            f"Computed from {paired_scored} paired scored cases "
-            f"({b} fixed, {c} regressed; Wilson/Wald {conf * 100:.0f}% CI)."
+            "Descriptive paired counts only; inferential significance tests and "
+            "confidence-interval methods are unavailable pending protocol approval."
         ),
     )
 
@@ -466,10 +398,8 @@ __all__ = [
     "CoreExperimentStatistics",
     "RateWithInterval",
     "TransferStatisticalSummary",
-    "benjamini_hochberg_correction",
     "compute_core_experiment_stats",
     "compute_transfer_statistical_evidence",
-    "holm_bonferroni_correction",
     "mcnemar_exact_test",
     "paired_proportion_difference_ci",
     "percentage_point_delta",
