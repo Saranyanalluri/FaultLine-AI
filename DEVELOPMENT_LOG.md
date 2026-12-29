@@ -578,3 +578,23 @@
 - Replayed the 219 settled P6 attempts across the two unchanged journals. The exact final recovery manifest is `eaa30db2a5630f3f2d286960fe83d7e3539c66f08eea8abba6421f6ea36f508a`. The remaining budget is 21 attempts for seed 13, including any retries. Mocked reconciliation reaches 240 charges. Actual execution remains partial and the manifest awaits approval and fresh loaded RAM qualification.
 - Implemented offline failure minimization with all three strategies and four predicates, fresh source and candidate Z3 verification, and bounded mock attempts. Added tests against synthetic fixtures and preserved P6 discovery evidence. No live inference, P8 work or push occurred.
 - Regression checks passed with 378 backend tests, 126 frontend unit tests and 15 Chromium browser tests. Two live backend tests were skipped. Clean dependency installation from the committed lockfile, frontend lint and build, documentation validation, and Git whitespace checks passed.
+
+## P6 final recovery execution and reconciliation
+
+- Executed the separately approved final manifest after loaded CPU qualification at 11.683 GB peak used and 5.174 GB minimum available. Logged the one qualification request separately. Final research dispatch peaked at 11.844 GB used and never breached either RAM limit.
+- Added 21 physical attempts to the new journal. All 240 planned reservations, responses and logical cases reconcile across the three original segments. Adaptive recorded 31 reasoning breaks and random recorded 30. Each arm found three distinct signatures across seeds. The final comparison provides no consistent adaptive advantage. The preserved evidence and discovery curves are described in the [P6 results](docs/P6_RESULTS.md).
+
+## P7 live proposal and offline harness
+
+- Selected nine verified P6 discovery failures, one per observed signature in each seed, and preverified 24 possible source and candidate prompts with Z3. Proposed manifest `cc0a2de03630d801841be34b4c172b9199d345093dd92dac470c34c58b16e4fa` caps physical attempts and solver invocations at 45 each. See the [P7 live plan](docs/P7_LIVE_PLAN.md).
+- Tested the live execution path using mock HTTP, including source replay, retry accounting, exact approval, RAM stops and durable evidence. Live inference awaits approval.
+- Offline regression passed with 389 backend tests and 126 frontend unit tests. Two opt-in live tests were skipped. Frontend lint and build, documentation validation and Git whitespace checks passed.
+
+## P7 live batch execution
+
+- Executed the approved manifest after loaded CPU qualification. All nine source failures reproduced. Three missed-contradiction sources retained the exact mismatch after dropping the known income fact. The explicit missing-value rendering added 25 prompt characters to each successful reduction.
+- Reconciled 21 of 45 physical attempts, with no retries or unmatched reservations. Research peaked at 11.565 GB used and stayed inside the unchanged RAM limits. The journals and full per-case results are described in the [P7 live results](docs/P7_LIVE_RESULTS.md).
+
+## P6 and P7 integration handoff
+
+- Preserved the approved P6 and P7 source, manifests, and historical evidence. Recorded the [exact P6 replay contract and all 18 audit failures](docs/P6_REPLAY_CONTRACT.md), and prepared the [integration acceptance checklist](docs/INTEGRATION_ACCEPTANCE.md) for the collaborator.

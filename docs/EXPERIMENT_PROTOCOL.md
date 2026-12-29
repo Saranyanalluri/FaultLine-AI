@@ -6,6 +6,8 @@ P7 replays a verified discovery failure from its exact policy, deterministic pro
 
 Offline traces and reductions are illustrative. Keep them separate from the P6 attempt ledger, correction evidence and held-out data. See the [minimizer contract](ADAPTIVE_MINIMIZER_SCHEMA.md#p7-offline-execution) for strategies, budgets and the export format.
 
+The [P7 live proposal](P7_LIVE_PLAN.md) fixes source selection and exact mismatch preservation before inference, replays the archived failure within the physical budget and binds the candidate Z3 checks in the approval manifest. Its outcomes and denominators are separate from the P6 adaptive-versus-random comparison.
+
 The P5 discovery-only pilot is complete and its archived evidence was reverified offline. The revised P6 protocol remains a proposal. The historical apparent partial launch was invalidated. Prior sections document baseline components and historical P5 criteria. The [P6 remediation record](P6_REMEDIATION.md) governs the revised comparison, including approval, retry safety, matched physical budgets, and RAM limits.
 
 ## 1. Data and Labels

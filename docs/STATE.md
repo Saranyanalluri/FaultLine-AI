@@ -2,8 +2,7 @@
 
 ## Current Phase
 
-- **Active gates**: P6 final recovery approval and P7 offline failure minimization.
-- **Status**: The approved P5 pilot measured 17 of 24 correct decisions using `llama3.2:3b`. Its pinned settings remain the P6 baseline. P6 is partial at 219 of 240 attempts, and the final manifest is ready for approval. P7 failure minimization uses verified discovery sources and mock responses.
+- **P6 status**: The approved comparison is complete at 240 of 240 attempts. Both arms discovered the same three distinct signatures across seeds. [P6 comparison results](P6_RESULTS.md)
 - **Previous Phases**:
   - F0 — Project Foundation, Application Shell and Design System (conditionally approved)
   - F1 — Command Center (conditionally approved)
@@ -22,7 +21,7 @@
   - P2 — Policy, Prompts, and Z3 Oracle (complete, 201/201 passing at phase close)
   - P3 — Experiment Runner and Evidence Preservation (complete, 255/255 passing at phase close)
   - P4 — Local Ollama Provider Adapter, Strict Evaluation, and Gate Review (complete, 307 tests collected: 305 pass and 2 opt-in live tests skip by default; 2/2 live passed when enabled)
-- **Current gates**: P6 is partial at 219 of 240 attempts. The final recovery manifest awaits explicit approval and fresh loaded RAM qualification. P7 offline failure minimization is implemented with Z3 and mock responses. P8 and correction/transfer require separate authorization.
+- **Current gates**: P6 evidence is reconciled. The approved P7 live batch completed all nine jobs and reconciled 21 of the 45 allowed physical attempts. P8 and correction/transfer require separate authorization.
 
 ## Backend Phase Gates (Upcoming)
 
@@ -36,8 +35,8 @@ Gate traceability is in `REQUIREMENTS.md` and `ACCEPTANCE_CRITERIA.md`. See `ROA
 | P3 | Experiment Runner and Evidence Preservation | Complete | Implemented: seeded synthetic applicant generation, all 14 catalog mutation operators, policy-engine and Z3 validation, canonical deduplication, mutation lineage, failure signatures, deterministic dataset manifests, generated/rejected/verified/unscored separation, discovery/held-out isolation, prospective change log, raw-evidence store with metric recomputation, pilot-gated protocol freeze, and provider access approval policy. 255 pytest tests pass at P3 close. |
 | P4 | Local Ollama Provider Adapter, Strict Evaluation, and Gate Review | Complete | Implemented: library-only local Ollama adapter (`ollama_adapter.py`) with model discovery, exact model identity, configurable inference settings and timeouts, runtime contract validation, strict response parsing (`response_parsing.py`), Z3 evaluation with distinct outcomes (`evaluation.py`), attempt-budget and one-retry enforcement, extended raw evidence with latency and redaction, null semantics, and separate correction-cohort/held-out-transfer population scorecards. Mocked tests plus opt-in live local `llama3.2:3b` tests pass. No protocol freeze. |
 | P5 | Discovery-Only Pilot Preparation and Measurement | Complete — live pilot run; final settings approved | Live pilot executed on the approved 24-case discovery plan: 17/24 correct, break rate 0.292, 0 false certainty/malformed/transport errors, mean latency 9679 ms, peak RAM 81.1%, max CPU 90.2%, all proposed resource thresholds met. Raw evidence preserved in `pilot-results/p5-pilot-discovery-v1.json`. Final settings and benchmark sizes approved for P6 baseline. No protocol freeze. |
-| P6 | Adaptive Mutation Selection and Random-Search Baseline | Partial, RAM stop | The original and continuation journals reconcile to 219 of 240 attempts. Seeds 11 and 12 are complete, and seed 13 remains partial. [Partial results](P6_RESULTS.md) |
-| P7 | Failure Minimization | Offline implementation complete | Verified discovery input and Z3-backed reduction traces using mock inference. [Offline acceptance](ACCEPTANCE_CRITERIA.md#p7-offline-acceptance) |
+| P6 | Adaptive Mutation Selection and Random-Search Baseline | Complete | All 240 attempts reconcile across three journals, with 40 physical attempts for each arm per seed. [Results](P6_RESULTS.md) |
+| P7 | Failure Minimization | Approved live batch complete | All nine selected source failures reproduced. Three missed-contradiction cases retained the exact mismatch with fewer concrete facts. [P7 live results](P7_LIVE_RESULTS.md) |
 
 ## Implemented Scope
 
@@ -251,7 +250,7 @@ On December 27, 2026, a fresh host qualification passed with the pinned model re
 
 The exact P6 manifest, SHA-256 `54dad2567cd1d764fdb4ea543f8ec2913fdcb2f92f0b5ebe84e5fde9ec584495`, was approved for its initial live execution. The run ended partial after 100 of 240 physical attempts because the used-RAM ceiling was breached. Seed 11 is complete, seed 12 is partial, and seed 13 is unstarted. The offline audit reconstructed the scheduler state and identified the next undispatched slot. A continuation requires separate approval, an authorized recovery driver, and fresh RAM qualification. See the [P6 recovery plan](P6_RECOVERY_PLAN.md).
 
-Recovery manifest SHA-256 `e0681d21ae254e7b0d4f31dbd00cc9e0842029ef54627ed25156e82b28abd03a` was approved. After the operator freed memory, the loaded qualification passed at 10.319 GB peak used. The recovery driver completed 119 additional attempts before crossing the 12 GB ceiling. All completed requests reconcile. The remaining seed 13 budget is 10 adaptive and 11 random attempts. The [final recovery manifest](P6_RECOVERY_PLAN.md#final-21-attempt-recovery-awaiting-approval) awaits separate authorization and fresh loaded RAM qualification. See the [P6 partial results](P6_RESULTS.md).
+Recovery manifest SHA-256 `e0681d21ae254e7b0d4f31dbd00cc9e0842029ef54627ed25156e82b28abd03a` was approved. After the operator freed memory, the loaded qualification passed at 10.319 GB peak used. The first recovery completed 119 additional attempts before crossing the 12 GB ceiling. The separately approved final recovery delivered the remaining 21 attempts after fresh loaded RAM qualification. All 240 attempts reconcile. See the [P6 results](P6_RESULTS.md).
 
 ## Unverified Checks (Still Outstanding)
 
@@ -268,5 +267,5 @@ Recovery manifest SHA-256 `e0681d21ae254e7b0d4f31dbd00cc9e0842029ef54627ed25156e
 - No live fairness audit, discrimination claims, or paired statistical testing; P3 counterfactual pairs are synthetic generated artifacts only.
 - No credential/API key storage in `localStorage` or browser-side hardware/binary detection.
 - No deployment or GitHub push.
-- The P5 pilot remains the approved baseline. The original apparent launch remains invalidated. Both authorized segments are preserved as reconciled partial evidence.
+- The P5 pilot remains the approved baseline. The original apparent launch remains invalidated. All three authorized segments are preserved and reconcile to the final results.
 - Pending research decisions remain unresolved: statistical methods, final thresholds, final model settings, final benchmark sizes, model freeze date, fairness metrics, and persistence choice.

@@ -145,6 +145,10 @@ The continuation stopped during seed 13. Replay both immutable journals to resto
 
 Apply the authorized P7 scope and the existing Adaptive Arena and Failure Minimizer contract. Preserve the archived source and its exact prompt. Regenerate each candidate with deterministic deletion or clause ablation, recheck its own Z3 verdict and evaluate preservation with a mock provider. A live-model one-minimality claim requires real, complete evidence and remains unavailable. Keep mock outputs out of P6 metrics. Correction and transfer remain distinct future work and no held-out access is required.
 
+### D39 — Proposed live P7 discovery cohort and budget
+
+Select the first eligible archived failure for each seed and observed signature in P6, using the [P7 live selection rule](P7_LIVE_PLAN.md#source-selection). Use exact-verdict preservation with deterministic delta debugging for all nine jobs. Require a current replay of the original failure. Freeze the manifest only by separate exact approval. Cap each job at five physical requests including retries and five Z3 invocations. Keep the P6 model and hardware settings. Treat source and reduction outcomes descriptively and leave live one-minimality unverified.
+
 ## Change Rule
 
 Record material design changes here before affected experiments. Label proposed thresholds and illustrative data as such.

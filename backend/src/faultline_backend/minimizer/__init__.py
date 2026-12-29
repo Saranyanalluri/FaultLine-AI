@@ -1,4 +1,4 @@
-"""Offline failure reduction over verified discovery evidence."""
+"""Failure reduction over verified discovery evidence."""
 
 from dataclasses import dataclass
 from enum import Enum
@@ -81,7 +81,8 @@ class Reduction:
         return sanitize_payload({
             "envelopeType": "faultline_failure_minimization", "schemaVersion": "1.0.0-provisional",
             "exportedAtIso": exported_at_iso, "credentialsExcluded": True,
-            "isDemoFixture": True, "minimization": self.record,
+            "isDemoFixture": self.record["provenance"] == DataProvenance.DEMO_FIXTURE,
+            "minimization": self.record,
         }, secret_values)
 
 
@@ -246,6 +247,19 @@ def minimize(original, source, config, *, mock_transport, minimization_id, recor
     """Revalidate the archived source, then use only injected mock HTTP responses."""
     if not isinstance(mock_transport, httpx.MockTransport):
         raise TypeError("Offline minimization requires httpx.MockTransport.")
+    settings = default_frozen_inference_settings()
+    adapter = OllamaProviderAdapter(inference_settings=settings, transport=mock_transport)
+    model = OllamaModelInfo(model_id=FROZEN_MODEL_ID, digest=FROZEN_MODEL_DIGEST)
+    return _reduce(
+        original, source, config, adapter=adapter, model=model, illustrative=True,
+        minimization_id=minimization_id, recorded_at_iso=recorded_at_iso, presentation=presentation,
+        unit_field_id=unit_field_id, display_case_id=display_case_id,
+    )
+
+
+def _reduce(original, source, config, *, adapter, model, illustrative, minimization_id,
+            recorded_at_iso, presentation=None, unit_field_id=None, display_case_id=None, record_event=None):
+    """Shared reducer. The execution harness owns approval, transport and durability."""
     if original.record.partition is not DataPartition.DISCOVERY or source.data_partition != "discovery":
         raise LockboxIsolationError("Failure minimization requires discovery case and evidence.")
     original = Variant(original.policy.model_copy(deep=True), original.record.model_copy(deep=True),
@@ -253,8 +267,7 @@ def minimize(original, source, config, *, mock_transport, minimization_id, recor
     if (source.model_id, source.model_digest) != (FROZEN_MODEL_ID, FROZEN_MODEL_DIGEST):
         raise ValueError("Source model identity differs from the frozen baseline.")
     settings = default_frozen_inference_settings()
-    adapter = OllamaProviderAdapter(inference_settings=settings, transport=mock_transport)
-    model = OllamaModelInfo(model_id=FROZEN_MODEL_ID, digest=FROZEN_MODEL_DIGEST)
+    provenance = DataProvenance.DEMO_FIXTURE if illustrative else DataProvenance.BACKEND_VERIFIED
     budget = AttemptBudget(max_target_model_calls=config.max_target_model_calls,
                            max_solver_invocations=config.max_solver_calls)
     args = {"presentation": presentation, "unit_field_id": unit_field_id, "display_case_id": display_case_id}
@@ -263,6 +276,47 @@ def minimize(original, source, config, *, mock_transport, minimization_id, recor
     snapshot = create_arena_snapshot(original.policy, recorded_at_iso)
     steps, evidence, cache = [], [], {}
     last_accepted = None
+
+    def emit(kind, payload):
+        if record_event is not None:
+            record_event(kind, payload)
+
+    def scored(variant, trial_id):
+        store = EvidenceStore()
+        evidence_id = f"{minimization_id}-{trial_id}"
+        context = {"trialId": trial_id, "evidenceId": evidence_id}
+        uncertain = False
+
+        def retry(call):
+            nonlocal uncertain
+            uncertain = call.http_status_code is None and not call.connection_not_established
+            return _retry_eligible(call)
+
+        evaluation = evaluate_case(
+            variant.policy, variant.record, experiment_id=minimization_id, mutation_category=source.mutation_category,
+            adapter=adapter, model=model, budget=budget, inference_settings=settings,
+            distractors=variant.distractors, solver_timeout_ms=config.solver_timeout_ms, evidence_id=evidence_id,
+            evidence_store=store, recorded_at_iso=recorded_at_iso, retry_eligible=retry, **args,
+            on_oracle=lambda prompt, oracle: emit("oracle", {**context, "promptSha256": prompt.prompt_sha256,
+                "prompt": prompt.model_dump(mode="json", by_alias=True), "solver": oracle.model_dump(mode="json", by_alias=True)}),
+            before_attempt=lambda kind: emit("reserved", {**context, "attemptKind": kind, "physicalIndex": budget.target_model_calls}),
+            on_attempt=lambda attempt: emit("attempt_finished", {**context, "physicalIndex": budget.target_model_calls,
+                "response": attempt.model_dump(mode="json", by_alias=True)}),
+        )
+        raw = store.get(evidence_id).model_copy(update={"data_partition": "discovery", "provenance": provenance})
+        evidence.append(raw)
+        last = evaluation.model_attempts[-1] if evaluation.model_attempts else None
+        if last and evaluation.transport_retry_used and last.status.value in {"timeout", "transport_error"}:
+            uncertain |= last.http_status_code is None
+        emit("scored", {**context, "raw": raw.model_dump(mode="json", by_alias=True), "uncertainDelivery": uncertain})
+        return evaluation
+
+    emit("source_verified", {"evidenceId": source.evidence_id, "promptSha256": original_prompt.prompt_sha256,
+                             "solver": source_oracle.model_dump(mode="json", by_alias=True)})
+    source_result = scored(original, "source") if record_event is not None else None
+    reproduced = source_result is None or (
+        source_result.formal_verdict, source_result.model_verdict, source_result.reasoning_failure_class
+    ) == start_verdict
 
     def exhausted():
         return (budget.remaining_target_calls == 0 or budget.solver_invocations >= config.max_solver_calls)
@@ -275,28 +329,22 @@ def minimize(original, source, config, *, mock_transport, minimization_id, recor
                 "candidateSummary": ", ".join(f"{edit.kind} {edit.label}" for edit in edits),
                 "modelVerdict": None, "formalVerdict": None, "predicatePreserved": None,
                 "decision": "not_executed"}
-        steps.append(step)
         calls, queries = budget.target_model_calls, budget.solver_invocations
         evaluation, prompt = None, None
+        steps.append(step)
+        emit("candidate", {**step, "trialId": f"step-{len(steps)}"})
         try:
             prompt = scored_prompt(candidate.policy, candidate.record, candidate.distractors, **args)
             key = (policy_sha256_value(candidate.policy), prompt.prompt_sha256)
-            if key in cache:
+            if prompt.prompt_sha256 == original_prompt.prompt_sha256:
+                step["note"] = "Edit did not change the scored prompt."
+            elif key in cache:
                 evaluation = cache[key]
                 step["note"] = "Reused a previously evaluated candidate."
             elif exhausted():
                 step["note"] = "Physical model or solver budget exhausted."
             else:
-                store = EvidenceStore()
-                evaluation = evaluate_case(
-                    candidate.policy, candidate.record, experiment_id=minimization_id,
-                    mutation_category=source.mutation_category, adapter=adapter, model=model, budget=budget,
-                    inference_settings=settings, distractors=candidate.distractors, solver_timeout_ms=config.solver_timeout_ms,
-                    evidence_id=f"{minimization_id}-step-{len(steps)}", evidence_store=store,
-                    recorded_at_iso=recorded_at_iso, retry_eligible=_retry_eligible, **args,
-                )
-                raw = store.records()[0].model_copy(update={"data_partition": "discovery", "provenance": DataProvenance.DEMO_FIXTURE})
-                evidence.append(raw)
+                evaluation = scored(candidate, f"step-{len(steps)}")
                 cache[key] = evaluation
                 step["note"] = evaluation.evaluation_outcome.value
         except (OracleValidationError, ValueError) as error:
@@ -304,25 +352,32 @@ def minimize(original, source, config, *, mock_transport, minimization_id, recor
         step["targetCallsUsed"] = budget.target_model_calls - calls
         step["solverCallsUsed"] = budget.solver_invocations - queries
         if evaluation is None:
+            emit("step", step)
             return None
         step["formalVerdict"] = evaluation.formal_verdict
         step["modelVerdict"] = evaluation.model_verdict
         if evaluation.model_verdict is None:
+            emit("step", step)
             return None
         verdict = (evaluation.formal_verdict, evaluation.model_verdict, evaluation.reasoning_failure_class)
         preserved = preserves(config.predicate_id, start_verdict, verdict)
         step.update(predicatePreserved=preserved, decision="accepted" if preserved else "reverted")
         if preserved:
             last_accepted = evaluation, prompt
+        emit("step", step)
         return preserved
 
-    minimized, proven = search(original, config, trial, exhausted)
+    minimized, proven = search(original, config, trial, exhausted) if reproduced else (original, None)
     final_eval, final_prompt = last_accepted or (None, original_prompt)
-    diagnostics = ["Mock responses are illustrative and do not establish live-model failure preservation."]
+    diagnostics = []
+    if illustrative:
+        diagnostics.append("Mock responses are illustrative and do not establish live-model failure preservation.")
+    if not reproduced:
+        diagnostics.append("The archived failure did not reproduce on the source replay. No reductions were scored.")
     if proven:
-        diagnostics.append("All permitted single edits were checked under mock responses.")
-    else:
-        diagnostics.append("The single-edit checks were incomplete under mock responses.")
+        diagnostics.append("All permitted single edits were checked in this reduction run.")
+    elif reproduced:
+        diagnostics.append("The single-edit checks were incomplete in this reduction run.")
     before_nodes = {node.id: node for node in expression_nodes(original.policy.expression)}
     after_nodes = {node.id: node for node in expression_nodes(minimized.policy.expression)}
     clause_diffs = []
@@ -339,15 +394,18 @@ def minimize(original, source, config, *, mock_transport, minimization_id, recor
         "minimizationId": minimization_id, "sourceCaseId": source.case_id, "experimentId": source.experiment_id,
         "modelId": source.model_id, "policySnapshot": snapshot.model_dump(mode="json", by_alias=True, exclude={"policy_hash"}),
         "predicateId": config.predicate_id.value, "predicateLabel": PREDICATE_LABELS[config.predicate_id],
-        "status": "illustrative_only", "isMinimalProven": None,
+        "status": "illustrative_only" if illustrative else ("completed" if reproduced else "failed"),
+        "isMinimalProven": None,
         "originalFactCount": sum(item["originalState"] != FactState.MISSING for item in diffs),
         "minimizedFactCount": sum(item["minimizedState"] != FactState.MISSING for item in diffs),
         "originalPromptChars": len(original_prompt.full_prompt_text), "minimizedPromptChars": len(final_prompt.full_prompt_text),
         "totalTargetModelCalls": budget.target_model_calls, "totalSolverCalls": budget.solver_invocations,
         "originalModelVerdict": start_verdict[1], "originalFormalVerdict": start_verdict[0], "originalExpectedVerdict": None,
-        "minimizedModelVerdict": final_eval.model_verdict if final_eval else start_verdict[1],
+        "minimizedModelVerdict": final_eval.model_verdict if final_eval else (
+            start_verdict[1] if reproduced else None),
         "minimizedFormalVerdict": final_eval.formal_verdict if final_eval else start_verdict[0],
         "minimizedExpectedVerdict": None, "factDiffs": diffs, "clauseDiffs": clause_diffs,
-        "steps": steps, "diagnostics": diagnostics, "recordedAtIso": recorded_at_iso, "provenance": "DEMO_FIXTURE",
+        "steps": steps, "diagnostics": diagnostics, "recordedAtIso": recorded_at_iso, "provenance": provenance.value,
     }
-    return Reduction(record, tuple(evidence), source.evidence_id, source_oracle.model_dump(mode="json", by_alias=True), minimized, proven)
+    return Reduction(record, tuple(evidence), source.evidence_id, source_oracle.model_dump(mode="json", by_alias=True),
+                     minimized, proven if illustrative else None)

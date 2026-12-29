@@ -1,0 +1,118 @@
+{
+  "execution": {
+    "maxUsedRamBytes": 12000000000,
+    "minAvailableRamBytes": 3000000000,
+    "presentationVersion": "p6-verified-presentation-v1",
+    "python": "3.11.9",
+    "retryConnectionNotEstablished": true,
+    "retryHttpStatuses": [
+      429,
+      503
+    ],
+    "solverTimeoutMs": 5000,
+    "sourceHashes": {
+      "__init__.py": "785bbfe5f164e927e84fe4af004f671d36dda547dc2f11f42c77f4abf3676eb5",
+      "__main__.py": "537c0305e243c2ae8dcbd2229ac8fdbf1c897a77eee082cbb621099dd06cca70",
+      "adaptive.py": "3df784ac0fdbd9e5d79daf920d971a99f66b01c13d3d98e3441ab8e25458eb8e",
+      "adaptive_journal.py": "e52e8b7f20ea619a83890e4234e852cbec943f11ca6e77d8ed2574f92cceb911",
+      "adaptive_run.py": "1ed0e1ddeca5676dc7e90d0ea96086b53adbc0cacf6598ea2c7ff3492e22b808",
+      "arena.py": "b3e39732396d72b28eafaaeb741a4627bd5ae003a0eb06d9974e2dd44ec4aa70",
+      "budget.py": "09a11bea279955039db8681c31b7b6173eba58fb18002e3a80418cadcb94b70f",
+      "canonical.py": "8d4ee685a89f6d9ec9e859c28b3a466a819ae9780c66a94e04a5d3195b9f1f0c",
+      "config.py": "202117849aa1f63778715424356bcaf4b866ba9aab1c2c2e30b2f7d33ddfff58",
+      "dataset.py": "972785e0afaf5db383a71d1b65aa0c0bf9e4fda4b7b33a22b3e321f4de01c4f8",
+      "evaluation.py": "ce0b7ba6fa1d993277248971bd46f1424a6d084979ecaadbce08ef3aa05db91c",
+      "events.py": "f9f41450fd11da39f1439a11c50bd1c457f127e40602a59f77e71d656efc87d1",
+      "evidence.py": "8d9b42a72e7e9b3e08dddcaa0b1e3c0727190294b056f3f7cbf011631909c2e5",
+      "lockbox.py": "da9684d661948c8c3ba4d9d36db1ebe3fa53b0432c5aec4110243d8c3b3f709a",
+      "mutations.py": "07dea223a8f1a8754b57ad59a9c6e2cc2c82f4465a65a11445e28ff076e8f3e3",
+      "numeric.py": "1b10deb61be1e59ed38af9e086f3b3ebc9ff1e75d4278de50bda94910b9013fe",
+      "ollama_adapter.py": "4f6b5a4cc1a045bbc1f22a5e47ab1343849a54a5016b4069045de5a3c4ed38b2",
+      "oracle.py": "210f7e3427dda10d65a225f1b05925ada34462d5d81856fa11ee1122f6cc14ce",
+      "pilot.py": "a2105b33bb8283027d19fe6525504d511e36f060eadb963f3be48127c1d2e473",
+      "pilot_cli.py": "960c47600a7007e0886b82c54c11260d8c01105502bebc2ffdf65d88d401aacb",
+      "policy.py": "61cd8c6f65045574764d367c291de1a264d19b7e923f5670c00acee6c55185c3",
+      "presentation.py": "68cc59bea3f81b18222952525eea30d23ba6198ef8ed99b895a1c545d8a0ab74",
+      "prompts.py": "5bf2ee56b60bee2e7479bd308f12e25d6c587a31dad4e7cf86531d178a235310",
+      "protocol.py": "f5d4db2637c6ec969099c68afab3e8950713b4b71c4c3a46d11795c205b6a6b1",
+      "providers.py": "8731bf5e0b49d522afff9f17749fc5b3217d219a2fe93f0780ee1880d417513a",
+      "redaction.py": "992fe95f52ec5b2734ca9d40d07ee897736e9eec71b9daeb6a4e91f45bad07ec",
+      "response_parsing.py": "4d3a1d3f93f019015e4641485a7f8144a2d865978f093dfd52373e47ee8b02d9",
+      "service.py": "f01f9915ac60d16d2b7336e5e0d386dd2846dd1a2384b398fb8d879960fbde7b",
+      "templates.py": "f6d028eb97388dac53904b32f9cc486aef36dbeefaca47bd82351a2ed013e808",
+      "validation.py": "7098bb58f82d8844ceb0b4fb5c22b2e3204690431ea4b74cc4c597bd576ac907"
+    },
+    "z3": "5.5.0"
+  },
+  "generationSeed": 2,
+  "historicalCheckout": {
+    "crlfPaths": [
+      "backend/src/faultline_backend/__init__.py",
+      "backend/src/faultline_backend/adaptive.py",
+      "backend/src/faultline_backend/oracle.py",
+      "backend/src/faultline_backend/pilot.py"
+    ],
+    "defaultLineEnding": "LF"
+  },
+  "manifestSha256": "54dad2567cd1d764fdb4ea543f8ec2913fdcb2f92f0b5ebe84e5fde9ec584495",
+  "protocol": {
+    "approvalStatus": "proposed",
+    "arms": [
+      "adaptive",
+      "random"
+    ],
+    "attemptsPerArm": 40,
+    "baseline": {
+      "baselineId": "p6-baseline-frozen-v1",
+      "expectedModelDigest": "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
+      "frozenAtIso": "2026-12-27T04:46:50.395Z",
+      "inferenceSettings": {
+        "connectTimeoutSeconds": 5.0,
+        "endpointUrl": "http://127.0.0.1:11434",
+        "jsonFormat": true,
+        "keepAlive": "5m",
+        "modelId": "llama3.2:3b",
+        "numCtx": 4096,
+        "requestTimeoutSeconds": 180.0,
+        "seed": 0,
+        "temperature": 0.0,
+        "topP": null
+      },
+      "label": "frozen",
+      "modelId": "llama3.2:3b",
+      "partition": "discovery",
+      "policyId": "scholarship-basic-v1",
+      "promptTemplateVersion": "backend-scored-v1.0",
+      "schemaVersion": "p6-adaptive-v2.0-proposed"
+    },
+    "duplicateHandling": "skip_duplicates",
+    "failureSignatureDefinition": "formal_verdict.value, evaluation_outcome, reasoning_failure_class",
+    "heldOutAccess": false,
+    "independentRuns": 3,
+    "label": "proposed",
+    "mutationCategories": [
+      "missing_information",
+      "contradictory_facts",
+      "boundary_conditions",
+      "and_or_confusion",
+      "irrelevant_information",
+      "demographic_counterfactuals",
+      "paraphrasing",
+      "unit_conversion",
+      "fact_ordering",
+      "increasing_complexity"
+    ],
+    "partition": "discovery",
+    "protocolId": "p6-adaptive-comparison-v2-proposed",
+    "runSeeds": [
+      11,
+      12,
+      13
+    ],
+    "schemaVersion": "p6-adaptive-v2.0-proposed",
+    "stoppingRule": "equal physical attempt caps per arm and seed; retries consume that cap; comparisons require both arms to reach the cap in every seed",
+    "ucbExplorationRule": "sqrt(ln(total_attempts + 1) / (attempts_for_category + 1))"
+  },
+  "requestedPoolSize": 360,
+  "sourceDatasetManifestSha256": "0e8739ab61a11be9f83512b4678133d2ed38abbb854d1efb7ec381379551f03b"
+}

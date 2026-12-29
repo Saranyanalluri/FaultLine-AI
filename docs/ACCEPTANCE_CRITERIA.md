@@ -76,11 +76,13 @@ P5 implementation, mocked tests, and the approved live pilot are complete. Evide
 
 ## P6 acceptance status
 
-P6.1–P6.4 are exercised by offline regression checks. The authorized comparison remains partial at 219 of 240 attempts. The earlier invalidated operational event is excluded. The [final recovery](P6_RECOVERY_PLAN.md#final-21-attempt-recovery-awaiting-approval) awaits exact manifest approval and loaded RAM qualification.
+P6.1–P6.4 are exercised by offline regression checks. The authorized comparison completed 240 of 240 attempts, with 40 physical attempts per seed and arm and all reservations matched. The earlier invalidated launch is excluded. See the [final evidence reconciliation](P6_RESULTS.md).
 
 ## P7 offline acceptance
 
-P7.1–P7.3 apply to the [failure minimizer contract](ADAPTIVE_MINIMIZER_SCHEMA.md#p7-offline-execution). Mocked tests exercise all predicate and strategy combinations, source and lockbox rejection, retry caps, separate unscored outcomes, diffs, trace counts, and illustrative export provenance. Local regression tests also use verified P6 discovery failures from the preserved journals. There is no live model evidence for P7 reduction or one-minimality. Backend correction and transfer and the provisional minimizer HTTP routes remain future work.
+P7.1–P7.3 apply to the [failure minimizer contract](ADAPTIVE_MINIMIZER_SCHEMA.md#p7-offline-execution). Mocked tests exercise all predicate and strategy combinations, source and lockbox rejection, retry caps, separate unscored outcomes, diffs, trace counts, and illustrative export provenance. Local regression tests also use verified P6 discovery failures from the preserved journals. Backend correction and transfer and the provisional minimizer HTTP routes remain future work.
+
+The [P7 live batch](P7_LIVE_RESULTS.md) completed all nine approved jobs after fresh loaded RAM qualification. The run used exact-mismatch delta debugging and reconciled every physical request within the manifest budget against its approved Z3 semantics. Live one-minimality remains unverified.
 
 ## Frontend Acceptance (Complete — regression checks repeated after P2)
 
@@ -94,4 +96,4 @@ The frontend F0–F12 acceptance evidence is recorded in `STATE.md`, `DEVELOPMEN
 
 ## Unverified Checks
 
-Playwright Chromium browser QA completed 15/15 tests with 36 screenshots. Interactive screen-reader walkthrough, Firefox/WebKit and physical-device tests, high-contrast/zoom checks, and human review of screenshots remain unverified. See `HANDOVER.md` for the full list. P6 experimental completion and live P7 validation remain pending.
+Playwright Chromium browser QA completed 15/15 tests with 36 screenshots. Interactive screen-reader walkthrough, Firefox/WebKit and physical-device tests, high-contrast/zoom checks, and human review of screenshots remain unverified. See `HANDOVER.md` for the full list.

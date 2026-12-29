@@ -60,6 +60,8 @@ A separately authorized launch created a SQLite journal under `adaptive-results/
 
 ## Final 21-attempt recovery awaiting approval
 
+The manifest in this proposal was subsequently approved and executed. See the [final P6 results](P6_RESULTS.md#final-results).
+
 The [final recovery driver](../scripts/p6_final_recovery.py) replays the original journal and the first continuation against the original manifest and pinned execution contract. It verifies both journal digests and event chains, then reconstructs candidate pools, selected-case history, both selectors' RNG state, adaptive rewards and novelty, and the remaining physical budgets. There are 219 settled charges and no pending selection or unmatched reservation. Replay selects seed 13 random logical and physical slot 30, case `p6-comparison-case-pool-case-000039`, as the first new request. The final caps are 10 adaptive and 11 random, all for seed 13. Retries count within these caps.
 
 | Approval input | SHA-256 |

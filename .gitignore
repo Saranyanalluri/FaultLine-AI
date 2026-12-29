@@ -82,6 +82,7 @@ Desktop.ini
 
 # P6 adaptive comparison output
 adaptive-results/
+minimizer-results/
 
 # Portable local Git checkpoints
 checkpoints/

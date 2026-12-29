@@ -18,9 +18,9 @@ The approved Windows CPU pilot evaluated 24 synthetic discovery cases with local
 
 These are descriptive results for one model and one selected discovery suite. The raw pilot bundle stays local. See the [decision register](docs/DECISIONS.md#d34--measured-p5-pilot-results-and-proposed-final-settings-proposed-not-frozen).
 
-## P6 partial experimental results
+## P6 experimental results
 
-The authorized segments reconciled to 219 of 240 planned physical attempts before the continuation reached the RAM ceiling. Seeds 11 and 12 completed. Seed 13 remains partial. The full comparison is inconclusive. The earlier invalidated operational launch is excluded. The final 21-attempt recovery awaits manifest approval and fresh loaded RAM qualification. See the [P6 partial results and evidence reconciliation](docs/P6_RESULTS.md).
+The authorized comparison completed all 240 planned attempts. Adaptive recorded 31 reasoning breaks in 120 attempts. Random recorded 30 in 120 attempts. Both arms found three distinct signatures across seeds. The earlier invalidated operational launch is excluded. See the [P6 results and evidence reconciliation](docs/P6_RESULTS.md).
 
 ## P7 offline failure minimization
 

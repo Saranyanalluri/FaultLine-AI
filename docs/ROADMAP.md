@@ -1,6 +1,6 @@
 # FaultLine AI — Development Roadmap
 
-This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5 pilot is complete. P6 has reconciled 219 of 240 attempts, and the final segment requires separate approval. P7 failure minimization is implemented offline.
+This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5 pilot and the 240-attempt P6 comparison are complete. P7 failure minimization is implemented offline.
 
 ## Frontend Phases (F0–F12)
 
@@ -30,7 +30,7 @@ This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5
 | P3 | Experiment Runner and Evidence Preservation | Complete | Seeded synthetic applicant generation, all 14 mutation categories, policy-engine and Z3 validation, canonical deduplication, mutation lineage, failure signatures, deterministic manifests, generated/rejected/verified/unscored separation, discovery/held-out isolation, prospective change log, raw-evidence store and metrics recomputation, pilot-gated protocol freeze, and provider access approvals. 255 pytest tests passed at phase close. |
 | P4 | Local Ollama Provider Adapter, Strict Evaluation, and Gate Review | Complete | Library-only local Ollama adapter with model discovery, exact model identity, configurable settings and timeouts, strict response parsing, Z3 evaluation with distinct incorrect/false-certainty/malformed/transport/solver-uncertainty outcomes, attempt-budget and one-retry enforcement, extended raw evidence with latency and redaction, null semantics, and separate correction-cohort/held-out-transfer scorecards. Mocked tests and opt-in live local `llama3.2:3b` tests pass; 307 backend tests collected (305 pass, 2 opt-in live skip by default). |
 | P5 | Discovery-Only Pilot Preparation and Measurement | Complete | Archived 24-case pilot, raw evidence and measurements verified offline. The approved model and prompt remain the P6 baseline. |
-| P6 | Adaptive Mutation Selection and Random-Search Baseline | Partial, 219 of 240 attempts | Preserve both segments. The final 21-attempt recovery awaits approval and loaded RAM qualification. [Recovery plan](P6_RECOVERY_PLAN.md) |
+| P6 | Adaptive Mutation Selection and Random-Search Baseline | Complete | All 240 attempts reconciled across three preserved journals. [Results](P6_RESULTS.md) |
 | P7 | Failure Minimization | Offline implementation complete | Revalidate discovery failures with Z3, execute three reduction strategies using mock responses, enforce physical budgets and export traceable illustrative evidence. [Acceptance](ACCEPTANCE_CRITERIA.md#p7-offline-acceptance) |
 | P8 | Fairness Auditor | Proposed | Counterfactual pairs, fact-equivalence checks, synthetic attribute perturbations |
 | P9 | Experiment Registry and Persistence | Proposed | Persisted registry records, configuration snapshots, exports |
@@ -45,5 +45,5 @@ This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5
 - Requirement traceability for P0–P4 is in `REQUIREMENTS.md` and `ACCEPTANCE_CRITERIA.md`.
 - The experiment rules are in `EXPERIMENT_PROTOCOL.md`.
 - The HTTP contract is in `API_CONTRACT.md`.
-- P1–P5 are complete. The final P6 recovery requires exact manifest approval. P7 authorization covers offline failure minimization. P8, correction and transfer, live HTTP inference, remaining HTTP contract endpoints and protocol freeze require explicit authorization.
+- P1–P6 are complete. P7 authorization covers offline failure minimization. P8, correction and transfer, live HTTP inference, remaining HTTP contract endpoints and protocol freeze require explicit authorization.
 - Pending decisions are listed in `DECISIONS.md` and must not be invented.
