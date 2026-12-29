@@ -47,6 +47,8 @@ interface AppStateContextValue {
   checkBackendConnection: (apiBaseUrlOverride?: string) => Promise<boolean>;
   enterDemoMode: () => void;
   exitDemoMode: () => void;
+  enterLiveBackendMode: () => boolean;
+  exitLiveBackendMode: () => void;
   experiments: readonly ExperimentMetadata[];
   selectedExperimentId: string | null;
   selectExperiment: (experimentId: string | null) => void;
@@ -222,6 +224,24 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setCommandCenterError(null);
   }, [backendStatus]);
 
+  const enterLiveBackendMode = useCallback(() => {
+    if (backendStatus !== BackendConnectionStatus.CONNECTED) {
+      return false;
+    }
+    setWorkspaceMode(WorkspaceMode.LIVE_BACKEND);
+    setSelectedExperimentId(null);
+    setSelectedFailureFixtureId(null);
+    setCommandCenterError(null);
+    return true;
+  }, [backendStatus]);
+
+  const exitLiveBackendMode = useCallback(() => {
+    setWorkspaceMode(WorkspaceMode.FRONTEND_PREVIEW);
+    setSelectedExperimentId(null);
+    setSelectedFailureFixtureId(null);
+    setCommandCenterError(null);
+  }, []);
+
   const selectExperiment = useCallback((experimentId: string | null) => {
     setSelectedExperimentId(experimentId);
     setSelectedFailureFixtureId(null);
@@ -281,6 +301,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       checkBackendConnection,
       enterDemoMode,
       exitDemoMode,
+      enterLiveBackendMode,
+      exitLiveBackendMode,
       experiments,
       selectedExperimentId,
       selectExperiment,
@@ -299,7 +321,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       commandCenterLoadState,
       commandCenterSummary,
       enterDemoMode,
+      enterLiveBackendMode,
       exitDemoMode,
+      exitLiveBackendMode,
       experiments,
       lastConnectionMessage,
       preferences,
