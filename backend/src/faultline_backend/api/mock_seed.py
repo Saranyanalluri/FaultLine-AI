@@ -12,28 +12,27 @@ from typing import Any
 
 import httpx
 
-from .adaptive import FROZEN_MODEL_DIGEST, FROZEN_MODEL_ID, default_frozen_inference_settings
-from .arena import DataProvenance, create_arena_snapshot
-from .budget import AttemptBudget
-from .correction import (
-    export_correction_run,
+from ..adaptive import FROZEN_MODEL_DIGEST, FROZEN_MODEL_ID, default_frozen_inference_settings
+from ..arena import DataProvenance, create_arena_snapshot
+from ..budget import AttemptBudget
+from ..correction import (
     generate_corrective_guidance,
     run_correction_evaluation,
 )
-from .dataset import policy_sha256_value
-from .evaluation import EvaluationOutcome, evaluate_case
-from .evidence import EvidenceStore
-from .fairness import PerturbedAttributeId, run_fairness_audit
-from .lockbox import DataPartition, HeldOutLockbox, SyntheticCaseRecord
-from .minimizer import MinimizerConfig, Predicate, Strategy, Variant, minimize
+from ..dataset import policy_sha256_value
+from ..evaluation import EvaluationOutcome, evaluate_case
+from ..evidence import EvidenceStore
+from ..fairness import PerturbedAttributeId, run_fairness_audit
+from ..lockbox import DataPartition, HeldOutLockbox, SyntheticCaseRecord
+from ..minimizer import MinimizerConfig, Predicate, Strategy, Variant, minimize
+from ..ollama_adapter import OllamaModelInfo, OllamaProviderAdapter
+from ..oracle import verify_policy, z3_version
+from ..policy import ApplicantCase
+from ..prompts import PromptDistractor, SCORED_PROMPT_TEMPLATE_VERSION
+from ..templates import BASIC_SCHOLARSHIP_REFERENCE_CASES, SCHOLARSHIP_BASIC_TEMPLATE
+from ..transfer import run_transfer_evaluation
 from .mock_provider import build_deterministic_mock_transport
-from .ollama_adapter import OllamaModelInfo, OllamaProviderAdapter
-from .oracle import verify_policy, z3_version
-from .policy import ApplicantCase, FactState
-from .prompts import PromptDistractor, SCORED_PROMPT_TEMPLATE_VERSION
 from .store import FaultLineStore
-from .templates import BASIC_SCHOLARSHIP_REFERENCE_CASES, SCHOLARSHIP_BASIC_TEMPLATE
-from .transfer import run_transfer_evaluation
 
 
 def _now_iso() -> str:
@@ -90,27 +89,15 @@ def seed_mock_e2e_workspace(
     solver_ver = z3_version()
     exp_id = "e2e-mock-exp-001"
 
-    # Evaluate the 4 handcrafted discovery cases with Z3 + mock adapter
     ev_store = EvidenceStore()
     discovery_pairs: list[tuple[SyntheticCaseRecord, Any]] = []
+    distractors_by_case_id: dict[str, tuple[PromptDistractor, ...]] = {}
     failure_records: list[dict[str, Any]] = []
     case_records_for_exp: list[dict[str, Any]] = []
-    events_for_exp: list[dict[str, Any]] = [
-        {
-            "eventId": "evt-e2e-1",
-            "timestampIso": ts,
-            "severity": "info",
-            "eventType": "experiment_started",
-            "message": "Controlled mock E2E workspace initialized with Z3 formal verification.",
-            "caseId": None,
-            "provenance": "DEMO_FIXTURE",
-        }
-    ]
     budget = AttemptBudget(max_target_model_calls=20, max_solver_invocations=20)
     incorrect_count = 0
     false_certainty_count = 0
     first_minimizer_input: tuple[Variant, Any] | None = None
-    first_failure_pair: tuple[SyntheticCaseRecord, Any] | None = None
 
     for idx, case in enumerate(BASIC_SCHOLARSHIP_REFERENCE_CASES):
         rec = SyntheticCaseRecord(
@@ -143,6 +130,7 @@ def seed_mock_e2e_workspace(
         )
         raw = ev_store.records()[-1].model_copy(update={"data_partition": "discovery"})
         discovery_pairs.append((rec, raw))
+        distractors_by_case_id[case.case_id] = distractors
 
         oracle = verify_policy(policy, case)
         is_failure = ev.evaluation_outcome in {
@@ -153,10 +141,17 @@ def seed_mock_e2e_workspace(
             incorrect_count += 1
             if ev.evaluation_outcome is EvaluationOutcome.FALSE_CERTAINTY:
                 false_certainty_count += 1
-            if first_failure_pair is None:
-                first_failure_pair = (rec, raw)
             if idx == 3:
                 first_minimizer_input = (Variant(policy, rec, distractors), raw)
+            # Persist reproducible discovery source for P10 POST /minimizer/runs & /correction/runs
+            store.save_failure_source(
+                case_id=case.case_id,
+                experiment_id=exp_id,
+                policy=policy.model_dump(by_alias=True, exclude_none=True, mode="json"),
+                record=rec.model_dump(by_alias=True, exclude_none=True, mode="json"),
+                distractors=[d.model_dump(by_alias=True, exclude_none=True, mode="json") for d in distractors],
+                raw_evidence=raw.model_dump(by_alias=True, exclude_none=True, mode="json"),
+            )
 
         case_records_for_exp.append(
             {
@@ -235,7 +230,9 @@ def seed_mock_e2e_workspace(
                 "factsSnapshotRef": case.case_id,
                 "solverId": "z3",
                 "solverVersion": solver_ver,
-                "solverStatus": "SAT" if q_a_status == "SAT" else ("UNSAT" if q_a_status == "UNSAT" else "UNKNOWN"),
+                "solverStatus": (
+                    "SAT" if q_a_status == "SAT" else ("UNSAT" if q_a_status == "UNSAT" else "UNKNOWN")
+                ),
                 "outcomeStatus": "verified",
                 "queryA": {
                     "queryId": f"qa-{case.case_id}",
@@ -363,7 +360,6 @@ def seed_mock_e2e_workspace(
             store.save_failure(evidence_entry, verification)
             failure_records.append(evidence_entry)
 
-    # Save experiment metadata, monitor, registry, summary
     total_cases = len(BASIC_SCHOLARSHIP_REFERENCE_CASES)
     break_rate = round((incorrect_count / total_cases) * 100.0, 1)
     fc_rate = round((false_certainty_count / total_cases) * 100.0, 1)
@@ -548,12 +544,21 @@ def seed_mock_e2e_workspace(
         created_at_iso=ts,
         updated_at_iso=ts,
     )
-    for event in events_for_exp:
-        store.append_experiment_event(exp_id, event)
+    store.append_experiment_event(
+        exp_id,
+        {
+            "eventId": "evt-e2e-1",
+            "timestampIso": ts,
+            "severity": "info",
+            "eventType": "experiment_started",
+            "message": "Controlled mock E2E workspace initialized with Z3 formal verification.",
+            "caseId": None,
+            "provenance": "DEMO_FIXTURE",
+        },
+    )
     for case_rec in case_records_for_exp:
         store.save_experiment_case(exp_id, case_rec)
 
-    # Adaptive comparison snapshot (illustrative matched-budget record)
     adaptive_decisions = [
         {
             "stepIndex": 1,
@@ -619,7 +624,11 @@ def seed_mock_e2e_workspace(
         },
         "curvePoints": [
             {"modelCalls": 1, "randomCumulativeSignatures": 0, "adaptiveCumulativeSignatures": 1},
-            {"modelCalls": 4, "randomCumulativeSignatures": 1, "adaptiveCumulativeSignatures": len({r["failureSignature"] for r in failure_records if r["failureSignature"]})},
+            {
+                "modelCalls": 4,
+                "randomCumulativeSignatures": 1,
+                "adaptiveCumulativeSignatures": len({r["failureSignature"] for r in failure_records if r["failureSignature"]}),
+            },
         ],
         "categoryEffectiveness": [],
         "decisionHistory": adaptive_decisions,
@@ -629,7 +638,6 @@ def seed_mock_e2e_workspace(
     }
     store.save_adaptive_comparison(adaptive_comparison, adaptive_decisions)
 
-    # P7 Minimizer run (real Z3 + mock transport)
     if first_minimizer_input is not None:
         variant, src_raw = first_minimizer_input
         min_res = minimize(
@@ -650,8 +658,11 @@ def seed_mock_e2e_workspace(
         )
         store.save_minimizer_run(min_res.record)
 
-    # P8 Correction & Transfer runs (real Z3 + mock transport)
-    failures_raw = [raw for _, raw in discovery_pairs if raw.evaluation_outcome in {"wrong_valid_decision", "false_certainty"}]
+    failures_raw = [
+        raw
+        for _, raw in discovery_pairs
+        if raw.evaluation_outcome in {"wrong_valid_decision", "false_certainty"}
+    ]
     if failures_raw:
         guidance = generate_corrective_guidance(
             failures_raw,
@@ -670,6 +681,7 @@ def seed_mock_e2e_workspace(
             guidance=guidance,
             adapter=adapter,
             model=model,
+            distractors_by_case_id=distractors_by_case_id,
             provenance=DataProvenance.DEMO_FIXTURE,
             recorded_at_iso=ts,
         )
@@ -707,7 +719,6 @@ def seed_mock_e2e_workspace(
         )
         store.save_transfer_run(tx_run)
 
-    # P9 Fairness audit (real Z3 + mock transport)
     fair_audit = run_fairness_audit(
         audit_id="e2e-fair-001",
         title="E2E Mock Fairness Audit (Synthetic Attributes)",

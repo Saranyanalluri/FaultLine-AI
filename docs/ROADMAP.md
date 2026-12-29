@@ -32,10 +32,10 @@ This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5
 | P5 | Discovery-Only Pilot Preparation and Measurement | Complete | Archived 24-case pilot, raw evidence and measurements verified offline. The approved model and prompt remain the P6 baseline. |
 | P6 | Adaptive Mutation Selection and Random-Search Baseline | Partial, 219 of 240 attempts | Preserve both segments. The final 21-attempt recovery awaits approval and loaded RAM qualification. [Recovery plan](P6_RECOVERY_PLAN.md) |
 | P7 | Failure Minimization | Offline implementation complete | Revalidate discovery failures with Z3, execute three reduction strategies using mock responses, enforce physical budgets and export traceable illustrative evidence. [Acceptance](ACCEPTANCE_CRITERIA.md#p7-offline-acceptance) |
-| P8 | Fairness Auditor | Proposed | Counterfactual pairs, fact-equivalence checks, synthetic attribute perturbations |
-| P9 | Experiment Registry and Persistence | Proposed | Persisted registry records, configuration snapshots, exports |
-| P10 | Local Ollama Provider Adapter | Complete (delivered in P4) | Approved local Ollama adapter, sequential inference, model discovery and exact identity; remote or free providers still need approval |
-| P11 | Reporting and Evidence Export | Proposed | Credential-free exports, raw evidence retention, reproducible reports |
+| P8 | Correction and Transfer Analysis | Complete (offline/mock tested) | Evidence-guided correction (Population A) with strict archived evidence binding, neutral retry baseline, disclosure screening, frozen guidance SHA-256 verification, fail-closed held-out transfer (Population B), 5 leakage checks, cross-policy transfer, and negative-transfer reporting (`correction/`, `transfer/`). |
+| P9 | Fairness Auditing and Statistical Analysis | Complete (offline/mock tested) | Counterfactual synthetic attribute pairs, strict duplicate/missing field rejection, rendered paired-prompt diff check, solver/target budget enforcement, Holm–Bonferroni per-attribute McNemar tests, repeated-base-case suppression, and Wilson CIs (`fairness/`, `statistics/`). |
+| P10 | Backend API and Experiment Management | Complete (offline/mock tested) | Full-contract FastAPI subpackage (`faultline_backend.api`) keeping top-level `*.py` byte-identical to P6 checkpoint `8d044b7`; SQLite persistence, strict config validation, sequential execution with cooperative cancellation, exact model matching, real `/minimizer/runs` & `/correction/runs` execution, and honest `503` without attached inference. |
+| P11 | Full-Stack Integration | Complete (mock E2E verified) | Explicit non-persisted `LIVE_BACKEND` activation/exit controls, functional live submission workflows across Failure Minimizer, Correction Lab, and Fairness Auditor when a provider is connected, zero automatic demo fallback, and Playwright E2E regression tests. |
 | P12 | Protocol and Benchmark Freeze | Proposed | Freeze exact models, final benchmark sizes, and protocol after the approved pilot, measured report, and approval. Decisions are pending. |
 | P13 | Security and Operations Hardening | Proposed | Local binding checks, CORS hardening, packaging, Windows verification |
 | P14 | Final Verification and Release Handover | Proposed | End-to-end verification, evidence review, release handover |
@@ -45,5 +45,5 @@ This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5
 - Requirement traceability for P0–P4 is in `REQUIREMENTS.md` and `ACCEPTANCE_CRITERIA.md`.
 - The experiment rules are in `EXPERIMENT_PROTOCOL.md`.
 - The HTTP contract is in `API_CONTRACT.md`.
-- P1–P5 are complete. The final P6 recovery requires exact manifest approval. P7 authorization covers offline failure minimization. P8, correction and transfer, live HTTP inference, remaining HTTP contract endpoints and protocol freeze require explicit authorization.
+- P1–P5 are complete. The final P6 recovery requires exact manifest approval. P7–P11 are implemented and verified offline / with controlled mock inference; live P7–P9 experiments and protocol freeze (P12+) require explicit authorization.
 - Pending decisions are listed in `DECISIONS.md` and must not be invented.

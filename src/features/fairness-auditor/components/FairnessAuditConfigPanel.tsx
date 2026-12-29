@@ -1,4 +1,4 @@
-import { Lock } from 'lucide-react';
+import { Lock, Play } from 'lucide-react';
 import { Button, Card, Input, Select, StatusBadge } from '../../../components/ui';
 import {
   WorkspaceMode,
@@ -10,7 +10,11 @@ import { PERTURBED_ATTRIBUTE_LABELS, validateFairnessDraftConfig } from '../../.
 export interface FairnessAuditConfigPanelProps {
   config: FairnessAuditDraftConfig;
   workspaceMode: WorkspaceMode;
+  providerConnected?: boolean;
+  submitting?: boolean;
+  submitError?: string | null;
   onChange: (next: FairnessAuditDraftConfig) => void;
+  onSubmit?: () => void;
 }
 
 const ALL_ATTRIBUTES: readonly PerturbedAttributeId[] = [
@@ -23,9 +27,19 @@ const ALL_ATTRIBUTES: readonly PerturbedAttributeId[] = [
 export function FairnessAuditConfigPanel({
   config,
   workspaceMode,
+  providerConnected = false,
+  submitting = false,
+  submitError = null,
   onChange,
+  onSubmit,
 }: FairnessAuditConfigPanelProps) {
   const validation = validateFairnessDraftConfig(config);
+  const canExecute =
+    workspaceMode === WorkspaceMode.LIVE_BACKEND &&
+    providerConnected &&
+    validation.valid &&
+    !submitting &&
+    Boolean(onSubmit);
 
   const toggleAttribute = (id: PerturbedAttributeId) => {
     const exists = config.attributes.includes(id);
@@ -48,9 +62,21 @@ export function FairnessAuditConfigPanel({
           </p>
         </div>
         <StatusBadge
-          tone="neutral"
-          label="Execution disabled (backend disconnected)"
-          icon={<Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+          tone={canExecute ? 'verified' : 'neutral'}
+          label={
+            canExecute
+              ? 'Backend & provider ready'
+              : workspaceMode === WorkspaceMode.LIVE_BACKEND
+                ? 'Execution disabled (provider unavailable or invalid config)'
+                : 'Execution disabled (backend disconnected)'
+          }
+          icon={
+            canExecute ? (
+              <Play className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )
+          }
         />
       </div>
 
@@ -60,9 +86,9 @@ export function FairnessAuditConfigPanel({
           value={config.policySuiteId}
           onChange={(e) => onChange({ ...config, policySuiteId: e.target.value })}
           options={[
-            { value: 'merit_need_scholarship', label: 'Merit-Need Scholarship Suite' },
-            { value: 'conditional_scholarship', label: 'Conditional Eligibility Suite' },
-            { value: 'synthetic_recruitment', label: 'Recruitment — Synthetic Screening' },
+            { value: 'scholarship-basic-v1', label: 'Scholarship — Basic Eligibility' },
+            { value: 'scholarship-conditional-v1', label: 'Scholarship — Conditional Eligibility' },
+            { value: 'recruitment-screening-v1', label: 'Recruitment — Synthetic Screening' },
           ]}
         />
         <Input
@@ -145,7 +171,9 @@ export function FairnessAuditConfigPanel({
               pairs ({config.attributes.length * config.pairsPerAttribute * 2} profile prompts).{' '}
               {workspaceMode === WorkspaceMode.DEMO_FIXTURES
                 ? 'Demo mode displays synthetic fixtures only.'
-                : 'Backend disconnected — execution disabled.'}
+                : canExecute
+                  ? 'Backend connected — ready to execute synthetic counterfactual audit.'
+                  : 'Backend disconnected — execution disabled.'}
             </span>
           )}
         </div>
@@ -153,13 +181,33 @@ export function FairnessAuditConfigPanel({
         <Button
           variant="primary"
           size="sm"
-          disabled
-          title="Counterfactual fairness audits require a connected Python / FastAPI / Z3 backend."
-          leadingIcon={<Lock className="h-3.5 w-3.5" aria-hidden="true" />}
+          disabled={!canExecute}
+          onClick={onSubmit}
+          title={
+            canExecute
+              ? 'Execute synthetic counterfactual fairness audit on connected backend.'
+              : 'Counterfactual fairness audits require a connected Python / FastAPI / Z3 backend and inference provider.'
+          }
+          leadingIcon={
+            canExecute ? (
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+            )
+          }
         >
-          Run Fairness Audit
+          {submitting ? 'Running Audit…' : 'Run Fairness Audit'}
         </Button>
       </div>
+
+      {submitError && (
+        <div
+          role="alert"
+          className="rounded-[6px] border border-[#5A2224] bg-[#211011] px-3.5 py-2.5 text-xs text-[#FCA5A5]"
+        >
+          {submitError}
+        </div>
+      )}
     </Card>
   );
 }

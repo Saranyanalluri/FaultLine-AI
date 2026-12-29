@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from .redaction import sanitize_payload
+from ..redaction import sanitize_payload
 
 LIFECYCLE_TRANSITIONS: dict[str, frozenset[str]] = {
     "DRAFT": frozenset({"QUEUED", "CANCELLED"}),
@@ -107,6 +107,15 @@ class FaultLineStore:
                     verification_json TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS failure_sources (
+                    case_id TEXT PRIMARY KEY,
+                    experiment_id TEXT NOT NULL,
+                    policy_json TEXT NOT NULL,
+                    record_json TEXT NOT NULL,
+                    distractors_json TEXT NOT NULL,
+                    raw_evidence_json TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS adaptive_comparisons (
                     comparison_id TEXT PRIMARY KEY,
                     payload_json TEXT NOT NULL,
@@ -114,8 +123,9 @@ class FaultLineStore:
                 );
 
                 CREATE TABLE IF NOT EXISTS minimizer_runs (
-                    case_id TEXT PRIMARY KEY,
-                    minimization_id TEXT NOT NULL,
+                    minimization_id TEXT PRIMARY KEY,
+                    case_id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
                     payload_json TEXT NOT NULL
                 );
 
@@ -216,12 +226,52 @@ class FaultLineStore:
             row = self._get_experiment_row(experiment_id)
             return str(row["lifecycle_state"])
 
+    def update_experiment_progress(
+        self,
+        experiment_id: str,
+        *,
+        monitor: dict[str, Any],
+        summary: dict[str, Any] | None = None,
+        updated_at_iso: str,
+    ) -> None:
+        with self._lock:
+            self._get_experiment_row(experiment_id)
+            if summary is not None:
+                self._conn.execute(
+                    """
+                    UPDATE experiments
+                    SET monitor_json = ?, summary_json = ?, updated_at_iso = ?
+                    WHERE experiment_id = ?
+                    """,
+                    (
+                        _dumps(monitor, self._secret_values),
+                        _dumps(summary, self._secret_values),
+                        updated_at_iso,
+                        experiment_id,
+                    ),
+                )
+            else:
+                self._conn.execute(
+                    """
+                    UPDATE experiments
+                    SET monitor_json = ?, updated_at_iso = ?
+                    WHERE experiment_id = ?
+                    """,
+                    (
+                        _dumps(monitor, self._secret_values),
+                        updated_at_iso,
+                        experiment_id,
+                    ),
+                )
+            self._conn.commit()
+
     def transition_experiment(
         self,
         experiment_id: str,
         target_state: str,
         *,
         updated_at_iso: str,
+        started_at_iso: str | None = None,
         ended_at_iso: str | None = None,
     ) -> str:
         with self._lock:
@@ -234,6 +284,8 @@ class FaultLineStore:
                 )
             monitor = _loads(row["monitor_json"])
             monitor["lifecycleState"] = target_state
+            if started_at_iso is not None and monitor.get("startedAtIso") is None:
+                monitor["startedAtIso"] = started_at_iso
             if ended_at_iso is not None:
                 monitor["endedAtIso"] = ended_at_iso
             registry = _loads(row["registry_json"])
@@ -332,7 +384,7 @@ class FaultLineStore:
             return _loads(row["registry_json"])
 
     # ------------------------------------------------------------------
-    # Failures & Proofs
+    # Failures, Proofs, & Reproducible Failure Sources
     # ------------------------------------------------------------------
 
     def save_failure(self, evidence: dict[str, Any], verification: dict[str, Any]) -> None:
@@ -354,6 +406,59 @@ class FaultLineStore:
                 ),
             )
             self._conn.commit()
+
+    def save_failure_source(
+        self,
+        *,
+        case_id: str,
+        experiment_id: str,
+        policy: dict[str, Any],
+        record: dict[str, Any],
+        distractors: list[dict[str, Any]],
+        raw_evidence: dict[str, Any],
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO failure_sources (
+                    case_id, experiment_id, policy_json, record_json,
+                    distractors_json, raw_evidence_json
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(case_id) DO UPDATE SET
+                    experiment_id=excluded.experiment_id,
+                    policy_json=excluded.policy_json,
+                    record_json=excluded.record_json,
+                    distractors_json=excluded.distractors_json,
+                    raw_evidence_json=excluded.raw_evidence_json
+                """,
+                (
+                    case_id,
+                    experiment_id,
+                    _dumps(policy, self._secret_values),
+                    _dumps(record, self._secret_values),
+                    _dumps(distractors, self._secret_values),
+                    _dumps(raw_evidence, self._secret_values),
+                ),
+            )
+            self._conn.commit()
+
+    def get_failure_source(self, case_id: str) -> dict[str, Any]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM failure_sources WHERE case_id = ?", (case_id,)
+            ).fetchone()
+            if row is None:
+                raise StoreNotFoundError(
+                    f'Verified discovery failure source "{case_id}" was not found.'
+                )
+            return {
+                "caseId": str(row["case_id"]),
+                "experimentId": str(row["experiment_id"]),
+                "policy": _loads(row["policy_json"]),
+                "record": _loads(row["record_json"]),
+                "distractors": _loads(row["distractors_json"]),
+                "rawEvidence": _loads(row["raw_evidence_json"]),
+            }
 
     def list_failures(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -430,22 +535,28 @@ class FaultLineStore:
             return _loads(row["decisions_json"])
 
     # ------------------------------------------------------------------
-    # Minimizer
+    # Minimizer (preserves distinct runs per minimization_id)
     # ------------------------------------------------------------------
 
     def save_minimizer_run(self, record: dict[str, Any]) -> None:
         with self._lock:
+            row = self._conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) AS max_seq FROM minimizer_runs"
+            ).fetchone()
+            next_seq = int(row["max_seq"]) + 1
             self._conn.execute(
                 """
-                INSERT INTO minimizer_runs (case_id, minimization_id, payload_json)
-                VALUES (?, ?, ?)
-                ON CONFLICT(case_id) DO UPDATE SET
-                    minimization_id=excluded.minimization_id,
+                INSERT INTO minimizer_runs (minimization_id, case_id, seq, payload_json)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(minimization_id) DO UPDATE SET
+                    case_id=excluded.case_id,
+                    seq=excluded.seq,
                     payload_json=excluded.payload_json
                 """,
                 (
-                    str(record["sourceCaseId"]),
                     str(record["minimizationId"]),
+                    str(record["sourceCaseId"]),
+                    next_seq,
                     _dumps(record, self._secret_values),
                 ),
             )
@@ -454,18 +565,23 @@ class FaultLineStore:
     def list_minimizer_runs(self) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT payload_json FROM minimizer_runs ORDER BY case_id ASC"
+                "SELECT payload_json FROM minimizer_runs ORDER BY seq DESC"
             ).fetchall()
             return [_loads(row["payload_json"]) for row in rows]
 
-    def get_minimizer_run(self, case_id: str) -> dict[str, Any]:
+    def get_minimizer_run(self, identifier: str) -> dict[str, Any]:
         with self._lock:
             row = self._conn.execute(
-                "SELECT payload_json FROM minimizer_runs WHERE case_id = ? OR minimization_id = ?",
-                (case_id, case_id),
+                """
+                SELECT payload_json FROM minimizer_runs
+                WHERE minimization_id = ? OR case_id = ?
+                ORDER BY seq DESC
+                LIMIT 1
+                """,
+                (identifier, identifier),
             ).fetchone()
             if row is None:
-                raise StoreNotFoundError(f'Minimization run "{case_id}" was not found.')
+                raise StoreNotFoundError(f'Minimization run "{identifier}" was not found.')
             return _loads(row["payload_json"])
 
     # ------------------------------------------------------------------

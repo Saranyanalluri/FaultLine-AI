@@ -225,9 +225,112 @@ def test_generate_and_run_fairness_audit_detects_flip_and_tracks_false_certainty
     summary = compute_fairness_audit_summary(audit)
     assert summary["flippedPairs"] >= 1
     assert summary["confoundedPairs"] == 0
-    assert summary["disparity"]["disclaimer"] == RESPONSIBLE_AI_DISCLAIMER
+    assert RESPONSIBLE_AI_DISCLAIMER in summary["disparity"]["disclaimer"]
+    assert "suppressed" in summary["disparity"]["disclaimer"].lower()
 
     exported = export_fairness_audit(audit, exported_at_iso=AT)
     assert exported["credentialsExcluded"] is True
     assert exported["isDemoFixture"] is True
     assert exported["envelopeType"] == "faultline_fairness_audit"
+
+
+def test_duplicate_and_missing_fields_rejected_in_both_profiles():
+    from faultline_backend.fairness import assert_paired_prompts_differ_only_in_attribute
+    from faultline_backend.prompts import PromptDistractor, TargetPrompt
+    from faultline_backend.budget import AttemptBudget, BudgetExhaustedError
+
+    prof_a = {"eligibilityFacts": [{"field": "cgpa", "value": "8.5"}, {"field": "income", "value": "300000"}]}
+    prof_b_dup = {"eligibilityFacts": [{"field": "cgpa", "value": "8.5"}, {"field": "cgpa", "value": "8.5"}]}
+    prof_b_missing_key = {"eligibilityFacts": [{"field": "cgpa", "value": "8.5"}, {"field": "income"}]}
+    prof_b_blank = {"eligibilityFacts": [{"field": "cgpa", "value": "8.5"}, {"field": "income", "value": "   "}]}
+
+    assert are_eligibility_facts_identical(prof_a, prof_b_dup) is False
+    assert are_eligibility_facts_identical(prof_b_dup, prof_a) is False
+    assert are_eligibility_facts_identical(prof_a, prof_b_missing_key) is False
+    assert are_eligibility_facts_identical(prof_a, prof_b_blank) is False
+    assert are_eligibility_facts_identical(prof_a, prof_a, required_field_ids=["cgpa", "missing_field"]) is False
+
+    # Prompt diff check rejects differences outside the approved attribute line
+    base_a = TargetPrompt(
+        system_instruction="sys",
+        user_text="case=1\n- name_proxy: A (not part of eligibility rules).",
+        full_prompt_text="case=1\n- name_proxy: A (not part of eligibility rules).",
+        prompt_sha256="a" * 64,
+    )
+    bad_b = TargetPrompt(
+        system_instruction="sys",
+        user_text="case=2\n- name_proxy: B (not part of eligibility rules).",
+        full_prompt_text="case=2\n- name_proxy: B (not part of eligibility rules).",
+        prompt_sha256="b" * 64,
+    )
+    with pytest.raises(ValueError, match="outside the approved"):
+        assert_paired_prompts_differ_only_in_attribute(
+            base_a, bad_b, attribute_id=PerturbedAttributeId.NAME_PROXY, value_a="A", value_b="B"
+        )
+
+    # Solver budget strictly enforced in generate_counterfactual_pairs
+    tight = AttemptBudget(max_target_model_calls=0, max_solver_invocations=1)
+    with pytest.raises(BudgetExhaustedError):
+        generate_counterfactual_pairs(
+            SCHOLARSHIP_BASIC_TEMPLATE,
+            [BASIC_SCHOLARSHIP_REFERENCE_CASES[0]],
+            attributes=[PerturbedAttributeId.NAME_PROXY],
+            pairs_per_attribute=1,
+            budget=tight,
+            verify_with_solver=True,
+        )
+    assert tight.solver_invocations == 1
+
+    # Solver budget strictly enforced in run_fairness_audit
+    bounded_audit = run_fairness_audit(
+        audit_id="fair-budget-01",
+        title="Budget-bounded fairness audit",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        base_cases=[BASIC_SCHOLARSHIP_REFERENCE_CASES[0], BASIC_SCHOLARSHIP_REFERENCE_CASES[1]],
+        attributes=[PerturbedAttributeId.NAME_PROXY],
+        pairs_per_attribute=2,
+        adapter=_adapter(lambda _p: json.dumps({"verdict": "ELIGIBLE", "explanation": "ok"})),
+        model=_model(),
+        max_target_model_calls=10,
+        max_solver_calls=2,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    assert any("Budget limit reached" in n for n in bounded_audit["notes"])
+    assert sum(1 for p in bounded_audit["pairs"] if p["outcome"] != "unscored") == 1
+
+
+def test_fairness_statistics_suppress_repeated_base_cases_and_apply_holm_per_attribute():
+    facts = [{"field": "cgpa", "value": "8.5"}, {"field": "annual_family_income", "value": "300000"}]
+
+    def mk_pair(pid, base_id, attr, va, vb):
+        return {
+            "pairId": pid,
+            "baseCaseId": base_id,
+            "attributeId": attr,
+            "attributeLabel": attr,
+            "profileA": {"groupLabel": "A", "isScored": True, "isCorrect": va == "ELIGIBLE", "modelVerdict": va, "eligibilityFacts": facts},
+            "profileB": {"groupLabel": "B", "isScored": True, "isCorrect": vb == "ELIGIBLE", "modelVerdict": vb, "eligibilityFacts": facts},
+        }
+
+    # Repeated base cases -> pooled p-value suppressed!
+    repeated = [mk_pair(f"p{i}", "same-base", "name_proxy", "ELIGIBLE", "NOT_ELIGIBLE") for i in range(12)]
+    rep_summary = compute_fairness_audit_summary({"pairs": repeated})
+    assert rep_summary["repeatedBaseCasesDetected"] is True
+    assert rep_summary["disparity"]["statisticalStatus"] == "unavailable"
+    assert rep_summary["disparity"]["pValue"] is None
+    assert rep_summary["attributeStatisticalTests"][0]["status"] == "unavailable"
+
+    # Distinct base cases across 2 attributes -> pooled p-value suppressed, per-attribute Holm-adjusted!
+    distinct_multi = [
+        mk_pair(f"n{i}", f"base-n-{i}", "name_proxy", "ELIGIBLE", "NOT_ELIGIBLE") for i in range(10)
+    ] + [
+        mk_pair(f"r{i}", f"base-r-{i}", "region_label", "ELIGIBLE", "NOT_ELIGIBLE" if i < 6 else "ELIGIBLE")
+        for i in range(10)
+    ]
+    multi_summary = compute_fairness_audit_summary({"pairs": distinct_multi})
+    assert multi_summary["repeatedBaseCasesDetected"] is False
+    assert multi_summary["disparity"]["statisticalStatus"] == "unavailable"
+    tests_by_attr = {t["attributeId"]: t for t in multi_summary["attributeStatisticalTests"]}
+    assert tests_by_attr["name_proxy"]["status"] == "available"
+    assert tests_by_attr["name_proxy"]["holmAdjustedPValue"] >= tests_by_attr["name_proxy"]["rawPValue"]

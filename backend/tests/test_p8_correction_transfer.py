@@ -408,3 +408,162 @@ def test_leakage_checks_catch_exact_id_and_fact_overlap():
     assert by_id["exact_case_id_overlap"]["status"] == "failed"
     assert by_id["normalized_fact_overlap"]["status"] == "failed"
     assert by_id["guidance_source_separation"]["status"] == "failed"
+
+
+def test_transfer_fails_closed_on_leakage_before_any_solver_or_model_call():
+    disc_rec, disc_raw = _discovery_failure_pair(0, "NOT_ELIGIBLE", case_id="disc-overlap-1")
+    frozen = generate_corrective_guidance(
+        [disc_raw], guidance_id="guid-fc-01", freeze=True, frozen_at_iso=AT
+    )
+    never_call = _mock_adapter(lambda _p: pytest.fail("Leakage must block model calls"))
+    lockbox_overlap = HeldOutLockbox([
+        disc_rec.model_copy(
+            update={
+                "record_id": "ho-overlap-1",
+                "partition": DataPartition.HELD_OUT_LOCKBOX,
+            }
+        )
+    ])
+    with pytest.raises(LockboxIsolationError):
+        run_transfer_evaluation(
+            transfer_run_id="tx-blocked",
+            linked_experiment_id="exp-p8",
+            title="Fail-closed leakage test",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            source_correction_cohort_id="corr-01",
+            source_correction_cohort_size=1,
+            held_out_split_id="ho-bad",
+            held_out_lockbox=lockbox_overlap,
+            discovery_records=[disc_rec],
+            guidance=frozen,
+            adapter=never_call,
+            model=_model(),
+            solver_query_runner=lambda *a, **kw: pytest.fail("Leakage must block Z3 calls"),
+        )
+
+
+def test_transfer_rejects_direct_answer_leak_guidance_and_non_discovery_records():
+    disc_rec, disc_raw = _discovery_failure_pair(1, "ELIGIBLE", case_id="disc-leak-2")
+    frozen = generate_corrective_guidance(
+        [disc_raw], guidance_id="guid-ok-2", freeze=True, frozen_at_iso=AT
+    )
+    ho_rec = SyntheticCaseRecord(
+        record_id="ho-clean-2",
+        partition=DataPartition.HELD_OUT_LOCKBOX,
+        applicant_case=_basic_case("ho-clean-2", "9.1", "250000"),
+    )
+    lockbox = HeldOutLockbox([ho_rec])
+
+    # Putting a held-out record inside discovery_records must fail closed
+    with pytest.raises(LockboxIsolationError):
+        run_transfer_evaluation(
+            transfer_run_id="tx-bad-disc",
+            linked_experiment_id="exp-p8",
+            title="Bad discovery list",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            source_correction_cohort_id="corr-01",
+            source_correction_cohort_size=1,
+            held_out_split_id="ho-split",
+            held_out_lockbox=lockbox,
+            discovery_records=[ho_rec],
+            guidance=frozen,
+            adapter=_mock_adapter(lambda _p: pytest.fail("Should not call model")),
+            model=_model(),
+        )
+
+    # Guidance that names a held-out case ID must fail closed
+    mentioning_ho = frozen.model_copy(
+        update={
+            "rule_text": "Always inspect conflicts carefully for ho-clean-2.",
+            "frozen_at_iso": None,
+            "guidance_sha256": None,
+        }
+    ).freeze(frozen_at_iso=AT)
+    with pytest.raises(LockboxIsolationError, match="direct_answer_disclosure"):
+        run_transfer_evaluation(
+            transfer_run_id="tx-ho-mention",
+            linked_experiment_id="exp-p8",
+            title="Mentions held-out ID",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            source_correction_cohort_id="corr-01",
+            source_correction_cohort_size=1,
+            held_out_split_id="ho-split",
+            held_out_lockbox=lockbox,
+            discovery_records=[disc_rec],
+            guidance=mentioning_ho,
+            adapter=_mock_adapter(lambda _p: pytest.fail("Should not call model")),
+            model=_model(),
+        )
+
+
+def test_correction_binds_archived_evidence_strictly_to_source_case_and_provenance():
+    rec, raw = _discovery_failure_pair(1, "ELIGIBLE", case_id="disc-bind-01")
+    guidance = generate_corrective_guidance(
+        [raw], guidance_id="guid-bind-01", freeze=True, frozen_at_iso=AT
+    )
+    adapter = _mock_adapter(lambda _p: {"verdict": "NOT_ELIGIBLE", "explanation": "ok"})
+
+    # Wrong case_id
+    with pytest.raises(ValueError, match="case_id"):
+        run_correction_evaluation(
+            run_id="c-bad-id",
+            experiment_id="exp-bind",
+            title="Bad case id",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            discovery_cases=[(rec, raw.model_copy(update={"case_id": "other-case"}))],
+            guidance=guidance,
+            adapter=adapter,
+            model=_model(),
+        )
+
+    # Disallowed provenance
+    with pytest.raises(ValueError, match="provenance"):
+        run_correction_evaluation(
+            run_id="c-bad-prov",
+            experiment_id="exp-bind",
+            title="Bad provenance",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            discovery_cases=[(rec, raw.model_copy(update={"provenance": DataProvenance.DEMO_FIXTURE}))],
+            guidance=guidance,
+            adapter=adapter,
+            model=_model(),
+        )
+
+    # Missing data_partition (None)
+    with pytest.raises(ValueError, match="data_partition"):
+        run_correction_evaluation(
+            run_id="c-bad-part",
+            experiment_id="exp-bind",
+            title="Missing partition",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            discovery_cases=[(rec, raw.model_copy(update={"data_partition": None}))],
+            guidance=guidance,
+            adapter=adapter,
+            model=_model(),
+        )
+
+    # Tampered prompt_sha256
+    with pytest.raises(ValueError, match="prompt_sha256"):
+        run_correction_evaluation(
+            run_id="c-bad-hash",
+            experiment_id="exp-bind",
+            title="Bad prompt hash",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            discovery_cases=[(rec, raw.model_copy(update={"prompt_sha256": "0" * 64}))],
+            guidance=guidance,
+            adapter=adapter,
+            model=_model(),
+        )
+
+    # Tampered model_digest
+    with pytest.raises(ValueError, match="model_digest"):
+        run_correction_evaluation(
+            run_id="c-bad-digest",
+            experiment_id="exp-bind",
+            title="Bad digest",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            discovery_cases=[(rec, raw.model_copy(update={"model_digest": "f" * 64}))],
+            guidance=guidance,
+            adapter=adapter,
+            model=_model(),
+        )

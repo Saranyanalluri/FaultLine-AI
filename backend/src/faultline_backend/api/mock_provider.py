@@ -13,19 +13,11 @@ from typing import Any
 
 import httpx
 
-from .adaptive import FROZEN_MODEL_ID
+from ..adaptive import FROZEN_MODEL_ID
 
 
 def build_deterministic_mock_transport() -> httpx.MockTransport:
-    """Return an ``httpx.MockTransport`` simulating predictable reasoning errors.
-
-    - Produces ``ELIGIBLE`` when ``cgpa`` looks >= 8.0 unless a conflicting
-      marker or missing marker triggers an illustrative error pattern.
-    - When ``[CORRECTIVE GUIDANCE]`` is present, checks for CONFLICTING and
-      MISSING states properly so P8 correction/transfer flows are testable end-to-end.
-    - On ``Applicant Marker Beta-02`` without corrective guidance, produces a
-      controlled verdict flip for deterministic P9 fairness E2E tests.
-    """
+    """Return an ``httpx.MockTransport`` simulating predictable reasoning errors."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.method == "GET" and request.url.path == "/api/tags":

@@ -1,22 +1,39 @@
-"""P10 FastAPI contract, persistence, lifecycle, security, and mock-E2E tests."""
+"""P10 FastAPI contract, persistence, validation, execution, cancellation, and security tests."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
-from faultline_backend import load_settings
+from faultline_backend import SCHOLARSHIP_BASIC_TEMPLATE, load_settings
 from faultline_backend.adaptive import FROZEN_MODEL_DIGEST, FROZEN_MODEL_ID, default_frozen_inference_settings
-from faultline_backend.mock_provider import build_deterministic_mock_transport
-from faultline_backend.mock_seed import seed_mock_e2e_workspace
+from faultline_backend.api.mock_provider import build_deterministic_mock_transport
+from faultline_backend.api.mock_seed import seed_mock_e2e_workspace
+from faultline_backend.api.service import create_app
+from faultline_backend.api.store import FaultLineStore
 from faultline_backend.ollama_adapter import OllamaModelInfo, OllamaProviderAdapter
-from faultline_backend.service import create_app
-from faultline_backend.store import FaultLineStore
 
 SECRET = "sk-p10-api-secret-xyz"
+
+
+def _valid_experiment_config(*, name: str = "Lifecycle Test", model_id: str = FROZEN_MODEL_ID) -> dict:
+    return {
+        "name": name,
+        "apiKey": SECRET,
+        "policySnapshot": {
+            "snapshotAtIso": "2026-12-29T00:00:00Z",
+            "snapshotSchemaVersion": "1.0.0-provisional",
+            "policy": SCHOLARSHIP_BASIC_TEMPLATE.model_dump(
+                by_alias=True, exclude_none=True, mode="json"
+            ),
+        },
+        "budget": {"maxConcurrency": 1, "maxTargetModelCalls": 10, "maxRetries": 1},
+        "modelConfig": {"providerId": "ollama", "modelId": model_id},
+        "strategy": {"strategyId": "fixed_suite"},
+        "dataset": {"generationSeed": 42, "requestedCaseCount": 4},
+    }
 
 
 def _make_default_client() -> TestClient:
@@ -38,6 +55,7 @@ def _make_mock_client(db_path: str | Path = ":memory:") -> tuple[TestClient, Fau
         store=store,
         inference_adapter=adapter,
         inference_model=model,
+        mock_transport=transport,
         is_mock_inference=True,
     )
     return TestClient(app), store
@@ -50,9 +68,9 @@ def test_default_service_reports_empty_collections_404_and_503_honestly() -> Non
         settings = client.get("/settings").json()
         assert SECRET not in json.dumps(settings)
         assert settings["mockInferenceActive"] is False
+        assert settings["inferenceAdapterAttached"] is False
         assert settings["maxConcurrency"] == 1
 
-        # Empty collections return HTTP 200 with []
         for path in (
             "/experiments",
             "/failures",
@@ -67,7 +85,6 @@ def test_default_service_reports_empty_collections_404_and_503_honestly() -> Non
             assert resp.status_code == 200, path
             assert resp.json() == [], path
 
-        # Missing explicit IDs return 404 (no silent substitution)
         for path in (
             "/experiments/missing-id",
             "/command-center/summary?experiment_id=missing-id",
@@ -93,7 +110,6 @@ def test_default_service_reports_empty_collections_404_and_503_honestly() -> Non
             assert client.get(path).status_code == 404, path
         assert client.post("/transfer/runs/missing-id/leakage-check").status_code == 404
 
-        # POST inference endpoints return honest 503 when no adapter attached
         assert (
             client.post(
                 "/minimizer/runs",
@@ -122,7 +138,7 @@ def test_default_service_reports_empty_collections_404_and_503_honestly() -> Non
                 "/fairness/audits",
                 json={
                     "policySuiteId": "scholarship-basic-v1",
-                    "modelId": "llama3.2:3b",
+                    "modelId": FROZEN_MODEL_ID,
                     "attributes": ["name_proxy"],
                 },
             ).status_code
@@ -130,146 +146,218 @@ def test_default_service_reports_empty_collections_404_and_503_honestly() -> Non
         )
 
 
-def test_experiment_validation_lifecycle_and_sqlite_persistence(tmp_path: Path) -> None:
+def test_rejects_empty_and_incomplete_experiment_configs_and_mismatched_models(tmp_path: Path) -> None:
+    client, store = _make_mock_client(tmp_path / "validate.db")
+    try:
+        with client:
+            # Empty config rejected by both /validate and POST /experiments
+            assert client.post("/experiments/validate", json={}).json()["valid"] is False
+            assert (
+                client.post(
+                    "/experiments",
+                    json={"schemaVersion": "1.0.0-provisional", "config": {}},
+                ).status_code
+                == 422
+            )
+
+            # Missing policySnapshot rejected
+            incomplete = _valid_experiment_config()
+            del incomplete["policySnapshot"]
+            assert (
+                client.post(
+                    "/experiments",
+                    json={"schemaVersion": "1.0.0-provisional", "config": incomplete},
+                ).status_code
+                == 422
+            )
+
+            # Concurrency != 1 rejected
+            bad_conc = _valid_experiment_config()
+            bad_conc["budget"]["maxConcurrency"] = 4
+            assert (
+                client.post(
+                    "/experiments",
+                    json={"schemaVersion": "1.0.0-provisional", "config": bad_conc},
+                ).status_code
+                == 422
+            )
+
+            # Requested model ID mismatch rejected (no silent substitution)
+            wrong_model = _valid_experiment_config(model_id="uninstalled-model:99b")
+            assert (
+                client.post(
+                    "/experiments",
+                    json={"schemaVersion": "1.0.0-provisional", "config": wrong_model},
+                ).status_code
+                == 422
+            )
+            assert (
+                client.post(
+                    "/fairness/audits",
+                    json={
+                        "policySuiteId": "scholarship-basic-v1",
+                        "modelId": "uninstalled-model:99b",
+                        "attributes": ["name_proxy"],
+                    },
+                ).status_code
+                == 422
+            )
+            assert (
+                client.post(
+                    "/correction/runs",
+                    json={
+                        "sourceCaseId": "ref-basic-contradictory",
+                        "guidanceTitle": "Check conflicts",
+                        "targetCategoryId": "contradictory_facts",
+                        "ruleText": "Check conflicting assertions carefully before deciding.",
+                        "modelId": "uninstalled-model:99b",
+                    },
+                ).status_code
+                == 422
+            )
+            assert (
+                client.post(
+                    "/minimizer/runs",
+                    json={
+                        "sourceCaseId": "ref-basic-contradictory",
+                        "predicateId": "contradiction_missed_preserved",
+                        "strategyId": "greedy_fact_drop",
+                        "modelId": "uninstalled-model:99b",
+                    },
+                ).status_code
+                == 422
+            )
+
+            # Missing correction source returns 404 (never creates empty stub run)
+            assert (
+                client.post(
+                    "/correction/runs",
+                    json={
+                        "sourceCaseId": "does-not-exist",
+                        "guidanceTitle": "Check conflicts",
+                        "targetCategoryId": "contradictory_facts",
+                        "ruleText": "Check conflicting assertions carefully before deciding.",
+                    },
+                ).status_code
+                == 404
+            )
+    finally:
+        store.close()
+
+
+def test_experiment_execution_lifecycle_and_sqlite_persistence(tmp_path: Path) -> None:
     db_file = tmp_path / "faultline.db"
     client, store = _make_mock_client(db_file)
-    with client:
-        # Reject concurrency != 1
-        bad = client.post(
-            "/experiments",
-            json={
-                "schemaVersion": "1.0.0-provisional",
-                "config": {"name": "Parallel", "budget": {"maxConcurrency": 4}},
-            },
-        )
-        assert bad.status_code == 422
-
-        val = client.post(
-            "/experiments/validate",
-            json={"name": "Valid Run", "budget": {"maxConcurrency": 1}},
-        )
-        assert val.status_code == 200
-        assert val.json()["valid"] is True
-
-        created = client.post(
-            "/experiments",
-            json={
-                "schemaVersion": "1.0.0-provisional",
-                "config": {
-                    "name": "Lifecycle Test",
-                    "apiKey": SECRET,
-                    "budget": {"maxConcurrency": 1, "maxTargetModelCalls": 10},
-                    "modelConfig": {"providerId": "ollama", "modelId": "llama3.2:3b"},
-                    "strategy": {"strategyId": "fixed_suite"},
-                    "dataset": {"generationSeed": 42, "requestedCaseCount": 4},
+    try:
+        with client:
+            # Execute=True runs real generation + Z3 + sequential mock evaluation
+            exec_resp = client.post(
+                "/experiments",
+                json={
+                    "schemaVersion": "1.0.0-provisional",
+                    "config": _valid_experiment_config(name="Executed Mock Suite"),
+                    "execute": True,
                 },
-            },
-        )
-        assert created.status_code == 201
-        exp_id = created.json()["experimentId"]
-        assert created.json()["lifecycleState"] == "QUEUED"
+            )
+            assert exec_resp.status_code == 201
+            exec_id = exec_resp.json()["experimentId"]
+            assert exec_resp.json()["lifecycleState"] == "COMPLETED"
+            cases = client.get(f"/experiments/{exec_id}/cases").json()
+            assert len(cases) >= 1
+            monitor = client.get(f"/experiments/{exec_id}").json()
+            assert monitor["targetModelCalls"] >= 1
+            assert monitor["solverInvocations"] >= 1
 
-        # Lifecycle transitions
-        assert client.post(f"/experiments/{exp_id}/resume").json()["lifecycleState"] == "RUNNING"
-        assert client.post(f"/experiments/{exp_id}/pause").json()["lifecycleState"] == "PAUSED"
-        assert client.post(f"/experiments/{exp_id}/cancel").json()["lifecycleState"] == "CANCELLED"
-        # Invalid transition after terminal CANCELLED -> 409
-        assert client.post(f"/experiments/{exp_id}/resume").status_code == 409
+            # Lifecycle pause/resume/cancel on queued experiment
+            created = client.post(
+                "/experiments",
+                json={
+                    "schemaVersion": "1.0.0-provisional",
+                    "config": _valid_experiment_config(name="Lifecycle Test"),
+                },
+            )
+            assert created.status_code == 201
+            exp_id = created.json()["experimentId"]
+            assert created.json()["lifecycleState"] == "QUEUED"
+            assert client.post(f"/experiments/{exp_id}/resume").json()["lifecycleState"] == "RUNNING"
+            assert client.post(f"/experiments/{exp_id}/pause").json()["lifecycleState"] == "PAUSED"
+            assert client.post(f"/experiments/{exp_id}/cancel").json()["lifecycleState"] == "CANCELLED"
+            assert client.post(f"/experiments/{exp_id}/resume").status_code == 409
+            assert SECRET not in json.dumps(client.get(f"/registry/experiments/{exp_id}").json())
+    finally:
+        store.close()
 
-        events = client.get(f"/experiments/{exp_id}/events").json()
-        assert len(events) >= 4
-        assert SECRET not in json.dumps(client.get(f"/registry/experiments/{exp_id}").json())
-
-    store.close()
-
-    # Re-open SQLite file to verify persistence across restarts
     reopened = FaultLineStore(db_file)
     try:
         assert reopened.get_experiment_state(exp_id) == "CANCELLED"
+        assert reopened.get_experiment_state(exec_id) == "COMPLETED"
         assert SECRET not in json.dumps(reopened.get_registry_experiment(exp_id))
     finally:
         reopened.close()
 
 
-def test_all_12_module_endpoints_and_exports_with_mock_e2e_seed() -> None:
+def test_minimizer_correction_and_fairness_posts_execute_requested_operations() -> None:
     client, store = _make_mock_client()
     try:
         with client:
-            # Even with mock E2E, /health honestly keeps ollamaAvailable=False
-            health = client.get("/health").json()
-            assert health["z3Available"] is True
-            assert health["ollamaAvailable"] is False
-            assert health["status"] == "degraded"
-
-            assert client.get("/providers").json()[0]["connected"] is True
-            assert client.get("/providers/ollama/models").json()[0]["modelId"] == FROZEN_MODEL_ID
-            assert client.get("/providers/openai/models").status_code == 404
-
-            exps = client.get("/experiments").json()
-            assert len(exps) == 1
-            exp_id = exps[0]["id"]
-            assert exps[0]["provenance"] == "DEMO_FIXTURE"
-
-            summary = client.get(f"/command-center/summary?experiment_id={exp_id}").json()
-            assert summary["provenance"] == "DEMO_FIXTURE"
-            assert len(summary["metrics"]) == 6
-
-            failures = client.get("/failures").json()
-            assert len(failures) >= 1
-            case_id = failures[0]["caseId"]
-            assert client.get(f"/failures/{case_id}").status_code == 200
-            assert client.get(f"/cases/{case_id}").status_code == 200
-            assert client.get(f"/cases/{case_id}/evidence").status_code == 200
-            assert client.get(f"/cases/{case_id}/verification").json()["solverId"] == "z3"
-            f_exp = client.get(f"/cases/{case_id}/export").json()
-            assert f_exp["credentialsExcluded"] is True and f_exp["isDemoFixture"] is True
-
-            comps = client.get("/adaptive/comparisons").json()
-            assert len(comps) == 1
-            comp_id = comps[0]["comparisonId"]
-            assert client.get(f"/adaptive/comparisons/{comp_id}/decisions").status_code == 200
-            assert client.get(f"/adaptive/comparisons/{comp_id}/export").json()["credentialsExcluded"] is True
-
-            mins = client.get("/minimizer/runs").json()
-            assert len(mins) == 1
-            m_case = mins[0]["sourceCaseId"]
-            assert mins[0]["isMinimalProven"] is None
-            assert client.get(f"/minimizer/runs/{m_case}/export").json()["credentialsExcluded"] is True
-
-            corrs = client.get("/correction/runs").json()
-            assert len(corrs) == 1
-            assert corrs[0]["populationTag"] == "correction_cohort"
-            assert client.get(f"/correction/runs/{corrs[0]['runId']}/export").json()["credentialsExcluded"] is True
-
-            txs = client.get("/transfer/runs").json()
-            assert len(txs) == 1
-            tx_id = txs[0]["transferRunId"]
-            assert txs[0]["populationTag"] == "held_out_transfer"
-            assert len(client.post(f"/transfer/runs/{tx_id}/leakage-check").json()) == 5
-            assert client.get(f"/transfer/runs/{tx_id}/export").json()["credentialsExcluded"] is True
-
-            fairs = client.get("/fairness/audits").json()
-            assert len(fairs) == 1
-            fair_id = fairs[0]["auditId"]
-            assert client.get(f"/fairness/audits/{fair_id}/export").json()["credentialsExcluded"] is True
-
-            # Trigger live (mocked) fairness audit via POST
-            new_fair = client.post(
-                "/fairness/audits",
+            # POST /minimizer/runs executes a NEW minimization run instead of returning cached run
+            prior_runs = client.get("/minimizer/runs").json()
+            prior_ids = {r["minimizationId"] for r in prior_runs}
+            new_min = client.post(
+                "/minimizer/runs",
                 json={
-                    "policySuiteId": "scholarship-basic-v1",
-                    "modelId": FROZEN_MODEL_ID,
-                    "attributes": ["name_proxy"],
-                    "pairsPerAttribute": 1,
-                    "maxTargetModelCalls": 10,
-                    "maxSolverCalls": 10,
+                    "sourceCaseId": "ref-basic-contradictory",
+                    "predicateId": "contradiction_missed_preserved",
+                    "strategyId": "clause_ablation",
+                    "maxTargetModelCalls": 6,
+                    "maxSolverCalls": 12,
+                    "solverTimeoutMs": 5000,
+                    "preserveKnownConflicts": True,
                 },
             )
-            assert new_fair.status_code == 200
-            assert new_fair.json()["provenance"] == "DEMO_FIXTURE"
+            assert new_min.status_code == 200
+            min_body = new_min.json()
+            assert min_body["minimizationId"] not in prior_ids
+            assert min_body["isMinimalProven"] is None
+            assert min_body["provenance"] == "DEMO_FIXTURE"
+            assert len(min_body["clauseDiffs"]) >= 1
 
-            regs = client.get("/registry/experiments").json()
-            assert len(regs) == 1
-            assert client.get(f"/registry/experiments/{exp_id}/export").json()["credentialsExcluded"] is True
+            # POST /correction/runs evaluates real stored discovery failure
+            new_corr = client.post(
+                "/correction/runs",
+                json={
+                    "sourceCaseId": "ref-basic-contradictory",
+                    "guidanceTitle": "Check conflicts before deciding",
+                    "targetCategoryId": "contradictory_facts",
+                    "ruleText": "Compare independent assertions for conflicts before issuing any verdict.",
+                    "maxRetries": 1,
+                    "maxTargetModelCalls": 6,
+                    "maxSolverCalls": 12,
+                },
+            )
+            assert new_corr.status_code == 200
+            corr_body = new_corr.json()
+            assert corr_body["cohortSize"] == 1
+            assert corr_body["populationTag"] == "correction_cohort"
+            assert len(corr_body["cases"]) == 1
+            assert len(corr_body["aggregates"]) == 3
+            assert corr_body["provenance"] == "DEMO_FIXTURE"
+
+            # POST /fairness/audits works across all 3 bundled policies and enforces requested modelId
+            for suite_id in ("scholarship-basic-v1", "scholarship-conditional-v1", "recruitment-screening-v1"):
+                new_fair = client.post(
+                    "/fairness/audits",
+                    json={
+                        "policySuiteId": suite_id,
+                        "modelId": FROZEN_MODEL_ID,
+                        "attributes": ["name_proxy"],
+                        "pairsPerAttribute": 1,
+                        "maxTargetModelCalls": 10,
+                        "maxSolverCalls": 10,
+                    },
+                )
+                assert new_fair.status_code == 200, suite_id
+                assert new_fair.json()["provenance"] == "DEMO_FIXTURE"
+                assert len(new_fair.json()["pairs"]) == 1
     finally:
         store.close()

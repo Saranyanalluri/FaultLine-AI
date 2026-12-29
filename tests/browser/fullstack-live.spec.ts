@@ -114,11 +114,58 @@ test.describe('full-stack live backend integration (controlled mock E2E)', () =>
       });
     });
 
+    // Simulated outage must never fall back to demo fixtures
     await nav.getByRole('link', { name: 'Failure Explorer', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Failure Explorer' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Demonstration mode notice' })).toBeHidden();
     await expect(page.locator('table tbody tr')).toHaveCount(0);
     await expect(page.getByText('Simulated backend outage').first()).toBeVisible();
+
+    await context.close();
+  });
+
+  test('executes live-backend minimization, correction, and fairness workflows', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    const nav = page.getByRole('navigation', { name: 'Primary navigation' });
+
+    await page.goto('/settings');
+    await page.getByLabel('API base URL draft').fill(BACKEND_URL);
+    await page.getByRole('button', { name: 'Check connection' }).click();
+    await expect(page.getByText('Backend responded').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Use live backend' }).click();
+    await expect(page.getByText('Live backend mode active').first()).toBeVisible();
+
+    // Failure Minimizer: actually submit POST /minimizer/runs
+    await nav.getByRole('link', { name: 'Failure Minimizer', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Failure Minimizer' })).toBeVisible();
+    const minBtn = page.getByRole('button', { name: 'Run Minimization' });
+    await expect(minBtn).toBeEnabled();
+    await page.getByLabel('Source failing case').selectOption('ref-basic-contradictory');
+    await page.getByLabel('Failure predicate').selectOption('contradiction_missed_preserved');
+    await minBtn.click();
+    await expect(page.getByLabel('Case ID').first()).toHaveValue('ref-basic-contradictory');
+
+    // Correction Lab: actually submit POST /correction/runs
+    await nav.getByRole('link', { name: 'Correction Lab', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Correction Lab' })).toBeVisible();
+    const corrBtn = page.getByRole('button', { name: 'Run Correction Evaluation' });
+    await expect(corrBtn).toBeEnabled();
+    await page.getByPlaceholder('Concise general principle title').fill('E2E Live Conflict Rule');
+    await page.getByLabel('Source failure case ID').selectOption('ref-basic-contradictory');
+    await corrBtn.click();
+    await expect(page.getByRole('heading', { name: 'E2E Live Conflict Rule' })).toBeVisible();
+
+    // Fairness Auditor: actually submit POST /fairness/audits
+    await nav.getByRole('link', { name: 'Fairness Auditor', exact: true }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Fairness Auditor' })).toBeVisible();
+    const fairBtn = page.getByRole('button', { name: 'Run Fairness Audit' });
+    await expect(fairBtn).toBeEnabled();
+    await page.getByLabel('Pairs per attribute').fill('1');
+    await fairBtn.click();
+    await expect(page.getByRole('heading', { name: /Fairness Audit \(Scholarship/ })).toBeVisible();
 
     await context.close();
   });

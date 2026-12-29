@@ -10,7 +10,7 @@ import {
   Select,
   StatusBadge,
 } from '../../components/ui';
-import { resolveMinimizationByCaseId } from '../../services';
+import { createApiClient, resolveMinimizationByCaseId } from '../../services';
 import { useAppState } from '../../state';
 import {
   DataProvenance,
@@ -42,17 +42,31 @@ export function FailureMinimizerPage() {
     sourceCaseId: requestedCaseId ?? '',
     predicateId: 'false_certainty_preserved',
     strategyId: 'delta_debugging',
-    maxTargetModelCalls: 40,
-    maxSolverCalls: 80,
+    maxTargetModelCalls: 10,
+    maxSolverCalls: 20,
     solverTimeoutMs: 5000,
     preserveKnownConflicts: true,
   });
+  const [providerConnected, setProviderConnected] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setNotFoundCaseId(null);
     setStatusMessage(null);
+    setSubmitError(null);
+
+    if (workspaceMode === WorkspaceMode.LIVE_BACKEND) {
+      const client = createApiClient(preferences.apiBaseUrlDraft);
+      void client.listProviders().then((pRes) => {
+        if (cancelled) return;
+        setProviderConnected(pRes.ok && pRes.data.some((p) => p.connected));
+      });
+    } else {
+      setProviderConnected(false);
+    }
 
     void resolveMinimizationByCaseId({
       workspaceMode,
@@ -94,6 +108,29 @@ export function FailureMinimizerPage() {
     () => records.map((r) => r.sourceCaseId),
     [records],
   );
+
+  const handleSubmitMinimization = async () => {
+    if (workspaceMode !== WorkspaceMode.LIVE_BACKEND || !providerConnected) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const client = createApiClient(preferences.apiBaseUrlDraft);
+      const res = await client.startMinimizationRun(draftConfig);
+      if (!res.ok) {
+        setSubmitError(res.error.message);
+        return;
+      }
+      setRecords((prev) => [
+        res.data,
+        ...prev.filter((r) => r.minimizationId !== res.data.minimizationId),
+      ]);
+      setSelectedRecord(res.data);
+      setNotFoundCaseId(null);
+      setProvenance(res.provenance);
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -186,7 +223,11 @@ export function FailureMinimizerPage() {
         config={draftConfig}
         availableCaseIds={availableCaseIds}
         workspaceMode={workspaceMode}
+        providerConnected={providerConnected}
+        submitting={submitting}
+        submitError={submitError}
         onChange={setDraftConfig}
+        onSubmit={() => void handleSubmitMinimization()}
       />
 
       {loading ? (

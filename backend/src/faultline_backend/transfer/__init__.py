@@ -1,10 +1,11 @@
 """P8 held-out transfer evaluation pipeline (Population B: ``held_out_transfer``).
 
-Enforces guidance freezing prior to held-out access, strict reference-answer
-isolation, five leakage checks (exact ID, formal fact overlap, source separation,
-direct answer disclosure, and lexical paraphrase proximity), matched baseline vs.
-guided evaluation, cross-policy transfer support, honest negative-transfer
-reporting, and reproducible credential-free exports.
+Enforces fail-closed held-out isolation:
+- Guidance must be frozen and SHA-256 verified before held-out evaluation.
+- All discovery records must declare ``DataPartition.DISCOVERY``.
+- All critical leakage checks (exact case ID overlap, normalized formal fact
+  overlap, guidance source separation, direct answer disclosure) and
+  ``assert_disjoint_splits`` must pass before ANY solver or model call runs.
 """
 
 from __future__ import annotations
@@ -12,11 +13,11 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
-from typing import Any, Literal, Optional
+from typing import Any
 
-from .arena import DataProvenance
-from .budget import AttemptBudget
-from .correction import (
+from ..arena import DataProvenance
+from ..budget import AttemptBudget
+from ..correction import (
     CORRECTIVE_PROMPT_TEMPLATE_VERSION,
     GuidanceArtifact,
     GuidanceDisclosureClass,
@@ -25,23 +26,24 @@ from .correction import (
     assess_guidance_disclosure,
     build_corrective_prompt,
 )
-from .lockbox import (
+from ..lockbox import (
     DataPartition,
     HeldOutLockbox,
     LockboxIsolationError,
     SyntheticCaseRecord,
+    assert_disjoint_splits,
     formal_fact_key,
 )
-from .ollama_adapter import (
+from ..ollama_adapter import (
     OllamaInferenceSettings,
     OllamaModelInfo,
     OllamaProviderAdapter,
 )
-from .oracle import DEFAULT_SOLVER_TIMEOUT_MS, QueryRunner, verify_policy
-from .policy import FormalVerdict, PolicyDocument
-from .prompts import SCORED_PROMPT_TEMPLATE_VERSION, build_scored_prompt_for_record
-from .redaction import sanitize_payload
-from .statistics import (
+from ..oracle import DEFAULT_SOLVER_TIMEOUT_MS, QueryRunner, verify_policy
+from ..policy import PolicyDocument
+from ..prompts import SCORED_PROMPT_TEMPLATE_VERSION, build_scored_prompt_for_record
+from ..redaction import sanitize_payload
+from ..statistics import (
     DEFAULT_MIN_PAIRED_SAMPLE,
     compute_transfer_statistical_evidence,
     percentage_point_delta,
@@ -49,6 +51,15 @@ from .statistics import (
 )
 
 TRANSFER_SCHEMA_VERSION = "0.1.0-provisional"
+
+CRITICAL_LEAKAGE_CHECK_IDS = frozenset(
+    {
+        "exact_case_id_overlap",
+        "normalized_fact_overlap",
+        "guidance_source_separation",
+        "direct_answer_disclosure",
+    }
+)
 
 _CATEGORY_LABELS = {
     "missing_information": "Missing information",
@@ -123,7 +134,10 @@ def run_leakage_checks(
     high_sim_count = 0
     for h_rec in held_out_records:
         h_toks = _tokenize_case(h_rec)
-        if any(_jaccard_similarity(h_toks, d_toks) >= paraphrase_warning_threshold for d_toks in discovery_tokens):
+        if any(
+            _jaccard_similarity(h_toks, d_toks) >= paraphrase_warning_threshold
+            for d_toks in discovery_tokens
+        ):
             high_sim_count += 1
 
     return [
@@ -232,21 +246,38 @@ def run_transfer_evaluation(
 ) -> dict[str, Any]:
     """Evaluate frozen corrective guidance on unseen held-out cases (Population B).
 
-    Supports both same-policy and cross-policy transfer when ``policy`` differs
-    from the policy used to derive ``guidance``. Reference expectations are
-    stripped prior to prompt construction and never exposed to the target model.
+    Fails closed (raises ``LockboxIsolationError``) BEFORE any solver or model
+    call whenever any critical leakage check fails or discovery/held-out splits
+    share formal facts, lineage, or policy archetypes.
     """
 
     guidance.verify_frozen()
     held_out_records = held_out_lockbox.records_for_final_evaluation()
     if not held_out_records:
         raise ValueError("Held-out lockbox must contain at least one record for transfer evaluation.")
+    for disc in discovery_records:
+        if disc.partition is not DataPartition.DISCOVERY:
+            raise LockboxIsolationError(
+                f"Discovery record '{disc.record_id}' must belong to DataPartition.DISCOVERY."
+            )
 
+    # Fail-closed isolation checks before ANY solver or target-model call.
+    assert_disjoint_splits(discovery_records, held_out_records)
     leakage_checks = run_leakage_checks(
         guidance=guidance,
         discovery_records=discovery_records,
         held_out_records=held_out_records,
     )
+    failed_critical = [
+        check for check in leakage_checks
+        if check["id"] in CRITICAL_LEAKAGE_CHECK_IDS and check["status"] == "failed"
+    ]
+    if failed_critical:
+        reasons = "; ".join(f'{c["id"]}: {c["detail"]}' for c in failed_critical)
+        raise LockboxIsolationError(
+            f"Held-out transfer blocked due to failed leakage check(s): {reasons}"
+        )
+
     settings = inference_settings or adapter.default_inference_settings
     baseline_budget = AttemptBudget(
         max_target_model_calls=max_target_model_calls,
@@ -276,7 +307,6 @@ def run_transfer_evaluation(
             {"evaluated": 0, "unscored": 0, "base_ok": 0, "guided_ok": 0, "fixed": 0, "regressed": 0},
         )
 
-        # Verify formal ground truth solely via Z3 (reference_expectation stripped).
         stripped_case = h_record.applicant_case.model_copy(update={"reference_expectation": None})
         baseline_budget.charge_solver_invocation()
         oracle = verify_policy(
@@ -286,7 +316,6 @@ def run_transfer_evaluation(
             query_runner=solver_query_runner,
         )
 
-        # Strict reference-answer isolation: strip expectations before prompt rendering.
         prompt_record = _prompt_safe_held_out_record(h_record)
         baseline_prompt = build_scored_prompt_for_record(policy, prompt_record)
         guided_prompt = build_corrective_prompt(
@@ -470,6 +499,7 @@ def export_transfer_run(
 
 
 __all__ = [
+    "CRITICAL_LEAKAGE_CHECK_IDS",
     "TRANSFER_SCHEMA_VERSION",
     "export_transfer_run",
     "run_leakage_checks",

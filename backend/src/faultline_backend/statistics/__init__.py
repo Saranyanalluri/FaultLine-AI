@@ -2,9 +2,9 @@
 
 All calculations use the Python standard library (``math`` and
 ``statistics.NormalDist``) so Windows CPU-only environments require no heavy
-scientific dependencies. Insufficient evidence always returns ``None`` or
-``status='unavailable'`` / ``'insufficient_sample'`` rather than fabricated
-values.
+scientific dependencies. Insufficient or non-independent evidence always
+returns ``None`` or ``status='unavailable'`` / ``'insufficient_sample'`` rather
+than fabricated values.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Literal, Optional
 
 from pydantic import Field
 
-from .policy import FaultLineModel
+from ..policy import FaultLineModel
 
 DEFAULT_CONFIDENCE_LEVEL = 0.95
 DEFAULT_MIN_PAIRED_SAMPLE = 10
@@ -128,8 +128,6 @@ def _binomial_tail_two_sided(k: int, n: int) -> float:
 def mcnemar_exact_test(fixed: int, regressed: int) -> Optional[float]:
     """Two-sided exact McNemar test p-value for paired binary outcomes.
 
-    Uses the exact Binomial(fixed + regressed, 0.5) tail for up to 1,000
-    discordant pairs, and continuity-corrected normal approximation beyond that.
     Returns ``None`` when there are zero discordant pairs (``fixed + regressed == 0``)
     so no p-value is fabricated from absent signal.
     """
@@ -141,7 +139,6 @@ def mcnemar_exact_test(fixed: int, regressed: int) -> Optional[float]:
         return None
     if n <= 1000:
         return _binomial_tail_two_sided(min(b, c), n)
-    # Large-sample continuity-corrected normal approximation.
     z = (abs(b - c) - 1.0) / math.sqrt(n)
     if z <= 0.0:
         return 1.0
@@ -156,12 +153,7 @@ def paired_proportion_difference_ci(
     *,
     confidence: float = DEFAULT_CONFIDENCE_LEVEL,
 ) -> Optional[tuple[float, float]]:
-    """Wald confidence interval (in percentage points) for paired proportion diff.
-
-    Computes the interval for ``P(guided correct) - P(baseline correct)``
-    expressed in percentage points ``[-100, 100]``. Returns ``None`` when
-    ``paired_scored == 0``.
-    """
+    """Wald confidence interval (in percentage points) for paired proportion diff."""
 
     a = _require_non_negative_int(both_correct, "both_correct")
     b = _require_non_negative_int(fixed, "fixed")
@@ -182,10 +174,7 @@ def paired_proportion_difference_ci(
 
 
 def holm_bonferroni_correction(p_values: Sequence[float | None]) -> list[Optional[float]]:
-    """Holm-Bonferroni step-down family-wise error rate adjustment.
-
-    ``None`` entries are preserved in-place and excluded from the hypothesis count.
-    """
+    """Holm-Bonferroni step-down family-wise error rate adjustment."""
 
     indexed = [
         (idx, _require_p_value(val, idx))
@@ -207,10 +196,7 @@ def holm_bonferroni_correction(p_values: Sequence[float | None]) -> list[Optiona
 
 
 def benjamini_hochberg_correction(p_values: Sequence[float | None]) -> list[Optional[float]]:
-    """Benjamini-Hochberg false discovery rate (FDR) adjustment.
-
-    ``None`` entries are preserved in-place and excluded from the hypothesis count.
-    """
+    """Benjamini-Hochberg false discovery rate (FDR) adjustment."""
 
     indexed = [
         (idx, _require_p_value(val, idx))
@@ -366,7 +352,6 @@ def compute_transfer_statistical_evidence(
             ),
         )
 
-    # Cohen's g-like descriptive label on discordant pairs (b / (b + c) - 0.5).
     odds_ratio_note = (
         f"{b} fixed vs. {c} regressed ({delta_pp:+.1f} pp, n={paired_scored})"
     )
