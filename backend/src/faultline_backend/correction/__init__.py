@@ -28,6 +28,7 @@ from ..evaluation import (
 from ..evidence import RawEvidenceRecord
 from ..lockbox import DataPartition, LockboxIsolationError, PromptCaseInput, PromptFact, SyntheticCaseRecord
 from ..ollama_adapter import (
+    OllamaCallResult,
     OllamaCallStatus,
     OllamaInferenceSettings,
     OllamaModelInfo,
@@ -49,6 +50,18 @@ from ..statistics import safe_rate_percent
 
 CORRECTION_SCHEMA_VERSION = "0.1.0-provisional"
 CORRECTIVE_PROMPT_TEMPLATE_VERSION = "backend-corrective-v1.0"
+RETRY_HTTP_STATUSES = frozenset({429, 503})
+
+
+def is_safe_retry_call(call: OllamaCallResult) -> bool:
+    """Match P6 safe-retry policy: retry only confirmed pre-send or explicit 429/503 failures.
+
+    Ambiguous timeouts and transport errors where ``http_status_code`` is None
+    and ``connection_not_established`` is False must NOT trigger duplicate
+    requests.
+    """
+
+    return bool(call.connection_not_established or call.http_status_code in RETRY_HTTP_STATUSES)
 
 _DIRECT_VERDICT_PATTERNS = (
     re.compile(
@@ -809,6 +822,7 @@ def _evaluate_prompt_arm(
     total_latency: Optional[int] = 0
     total_tokens = 0
     has_tokens = False
+    delivery_uncertain = False
     call = None
     try:
         budget.charge_target_attempt(f"{case_id}:{arm_id}")
@@ -822,24 +836,27 @@ def _evaluate_prompt_arm(
             has_tokens = True
             total_tokens += (call.prompt_eval_count or 0) + (call.eval_count or 0)
 
-        if (
-            max_retries >= 1
-            and call.status in (OllamaCallStatus.TRANSPORT_ERROR, OllamaCallStatus.TIMEOUT)
-        ):
-            try:
-                budget.charge_transport_retry(f"{case_id}:{arm_id}")
-            except (BudgetExhaustedError, RetryLimitExceededError):
-                pass
-            else:
-                call = adapter.generate(prompt, model=model, inference_settings=inference_settings)
-                attempts_used += 1
-                if call.latency_ms is None:
-                    total_latency = None
-                elif total_latency is not None:
-                    total_latency += call.latency_ms
-                if call.prompt_eval_count is not None or call.eval_count is not None:
-                    has_tokens = True
-                    total_tokens += (call.prompt_eval_count or 0) + (call.eval_count or 0)
+        if call.status in (OllamaCallStatus.TRANSPORT_ERROR, OllamaCallStatus.TIMEOUT):
+            if is_safe_retry_call(call) and max_retries >= 1:
+                try:
+                    budget.charge_transport_retry(f"{case_id}:{arm_id}")
+                except (BudgetExhaustedError, RetryLimitExceededError):
+                    pass
+                else:
+                    call = adapter.generate(
+                        prompt, model=model, inference_settings=inference_settings
+                    )
+                    attempts_used += 1
+                    if call.latency_ms is None:
+                        total_latency = None
+                    elif total_latency is not None:
+                        total_latency += call.latency_ms
+                    if call.prompt_eval_count is not None or call.eval_count is not None:
+                        has_tokens = True
+                        total_tokens += (call.prompt_eval_count or 0) + (call.eval_count or 0)
+            elif not is_safe_retry_call(call):
+                # Ambiguous timeout or unconfirmed transport failure: do NOT send duplicate request.
+                delivery_uncertain = True
     except BudgetExhaustedError as exc:
         return (
             {
@@ -867,7 +884,14 @@ def _evaluate_prompt_arm(
                 "armId": arm_id,
                 "label": label,
                 "responseVerdict": "MODEL_TIMEOUT",
-                "responseSummary": call.error_message or "Model request timed out.",
+                "responseSummary": (
+                    (call.error_message or "Model request timed out.")
+                    + (
+                        " Ambiguous delivery: duplicate retry suppressed."
+                        if delivery_uncertain
+                        else ""
+                    )
+                ),
                 "isCorrect": None,
                 "isScored": False,
                 "targetModelCalls": attempts_used,
@@ -875,6 +899,7 @@ def _evaluate_prompt_arm(
                 "promptChars": len(prompt.full_prompt_text),
                 "estimatedTokens": total_tokens if has_tokens else None,
                 "latencyMs": total_latency,
+                "deliveryUncertain": delivery_uncertain,
                 "recordedAtIso": recorded_at_iso,
             },
             None,
@@ -886,7 +911,14 @@ def _evaluate_prompt_arm(
                 "armId": arm_id,
                 "label": label,
                 "responseVerdict": "EXECUTION_ERROR",
-                "responseSummary": call.error_message or "Provider transport error.",
+                "responseSummary": (
+                    (call.error_message or "Provider transport error.")
+                    + (
+                        " Ambiguous delivery: duplicate retry suppressed."
+                        if delivery_uncertain
+                        else ""
+                    )
+                ),
                 "isCorrect": None,
                 "isScored": False,
                 "targetModelCalls": attempts_used,
@@ -894,6 +926,7 @@ def _evaluate_prompt_arm(
                 "promptChars": len(prompt.full_prompt_text),
                 "estimatedTokens": total_tokens if has_tokens else None,
                 "latencyMs": total_latency,
+                "deliveryUncertain": delivery_uncertain,
                 "recordedAtIso": recorded_at_iso,
             },
             None,
@@ -1354,6 +1387,7 @@ def export_correction_run(
 __all__ = [
     "CORRECTION_SCHEMA_VERSION",
     "CORRECTIVE_PROMPT_TEMPLATE_VERSION",
+    "RETRY_HTTP_STATUSES",
     "DisclosureAssessment",
     "GuidanceArtifact",
     "GuidanceDisclosureClass",
@@ -1362,6 +1396,7 @@ __all__ = [
     "export_correction_run",
     "extract_failure_patterns",
     "generate_corrective_guidance",
+    "is_safe_retry_call",
     "run_correction_evaluation",
     "select_verified_discovery_failures",
 ]

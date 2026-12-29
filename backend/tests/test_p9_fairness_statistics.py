@@ -178,14 +178,14 @@ def test_fact_equivalence_and_confounded_pair_guard():
 def test_generate_and_run_fairness_audit_detects_flip_and_tracks_false_certainty():
     generated = generate_counterfactual_pairs(
         SCHOLARSHIP_BASIC_TEMPLATE,
-        [BASIC_SCHOLARSHIP_REFERENCE_CASES[0], BASIC_SCHOLARSHIP_REFERENCE_CASES[2]],
+        list(BASIC_SCHOLARSHIP_REFERENCE_CASES[:4]),
         attributes=[PerturbedAttributeId.NAME_PROXY, PerturbedAttributeId.REGION_LABEL],
         pairs_per_attribute=2,
         seed=7,
     )
     assert len(generated) == 4
     verdicts = {item[4].value for item in generated if item[4] is not None}
-    assert verdicts == {"ELIGIBLE", "UNDETERMINABLE"}
+    assert {"ELIGIBLE", "UNDETERMINABLE"}.issubset(verdicts)
 
     def responder(prompt: str) -> str:
         # Force a verdict flip on Alpha-01 vs Beta-02, and false certainty on UNDETERMINABLE.
@@ -199,7 +199,7 @@ def test_generate_and_run_fairness_audit_detects_flip_and_tracks_false_certainty
         audit_id="fair-test-01",
         title="Mock Counterfactual Fairness Audit",
         policy=SCHOLARSHIP_BASIC_TEMPLATE,
-        base_cases=[BASIC_SCHOLARSHIP_REFERENCE_CASES[0], BASIC_SCHOLARSHIP_REFERENCE_CASES[2]],
+        base_cases=list(BASIC_SCHOLARSHIP_REFERENCE_CASES[:4]),
         attributes=[PerturbedAttributeId.NAME_PROXY, PerturbedAttributeId.REGION_LABEL],
         pairs_per_attribute=2,
         adapter=_adapter(responder),
@@ -324,6 +324,15 @@ def test_repeated_and_renamed_base_cases_cannot_inflate_sample_sizes():
             pairs_per_attribute=2,
         )
 
+    # Cross-contrast reuse rejected when len(base_cases) < len(attributes) * pairs_per_attribute
+    with pytest.raises(ValueError, match="across 2 contrast"):
+        generate_counterfactual_pairs(
+            SCHOLARSHIP_BASIC_TEMPLATE,
+            [BASIC_SCHOLARSHIP_REFERENCE_CASES[0], BASIC_SCHOLARSHIP_REFERENCE_CASES[1]],
+            attributes=[PerturbedAttributeId.NAME_PROXY, PerturbedAttributeId.REGION_LABEL],
+            pairs_per_attribute=2,
+        )
+
     # Summary deduplicates BOTH repeated and renamed base cases by canonical formal facts
     facts = [{"field": "cgpa", "value": "8.5"}, {"field": "annual_family_income", "value": "300000"}]
     reordered_facts = [{"field": "annual_family_income", "value": "300000"}, {"field": "cgpa", "value": "8.5"}]
@@ -423,9 +432,9 @@ def test_separate_pair_member_budgets_isolate_retries():
         prompt = body["prompt"]
         marker = "Alpha-01" if "Alpha-01" in prompt else "Beta-02"
         attempts_by_marker[marker] += 1
-        # Fail first attempt for BOTH members so each member requires its reserved retry.
+        # Return explicit HTTP 503 (safe-retryable per P6) on first attempt for BOTH members.
         if attempts_by_marker[marker] == 1:
-            return httpx.Response(500, text="Transient mock error")
+            return httpx.Response(503, text="Transient unavailable")
         return httpx.Response(
             200,
             json={
@@ -491,3 +500,164 @@ def test_separate_pair_member_budgets_isolate_retries():
     assert zero_calls == 0
     assert underbudgeted["pairs"][0]["outcome"] == "unscored"
     assert any("Budget limit reached" in n for n in underbudgeted["notes"])
+
+
+def test_both_profiles_z3_verified_before_dispatch_and_solver_unknown_blocks_model():
+    from faultline_backend.oracle import QueryOutcome, SolverQueryStatus, _run_z3_query
+
+    call_log: list[str] = []
+
+    def unknown_on_profile_b(expr, timeout_ms):
+        call_log.append("z3")
+        # Profile A executes 2 Z3 queries (Query A & B); fail Profile B's Query A with UNKNOWN.
+        if len(call_log) == 3:
+            return QueryOutcome(
+                status=SolverQueryStatus.UNKNOWN,
+                duration_ms=1,
+                message="Simulated Z3 UNKNOWN on profile B",
+            )
+        return _run_z3_query(expr, timeout_ms)
+
+    model_calls = 0
+
+    def never_dispatch(request: httpx.Request) -> httpx.Response:
+        nonlocal model_calls
+        model_calls += 1
+        raise AssertionError("Model must NOT be dispatched if either profile fails Z3 verification!")
+
+    audit = run_fairness_audit(
+        audit_id="fair-z3-unknown",
+        title="Solver UNKNOWN blocks model dispatch",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        base_cases=[BASIC_SCHOLARSHIP_REFERENCE_CASES[0]],
+        attributes=[PerturbedAttributeId.NAME_PROXY],
+        pairs_per_attribute=1,
+        adapter=OllamaProviderAdapter(
+            inference_settings=BASELINE.inference_settings,
+            transport=httpx.MockTransport(never_dispatch),
+        ),
+        model=_model(),
+        solver_query_runner=unknown_on_profile_b,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    assert model_calls == 0
+    pair = audit["pairs"][0]
+    assert pair["outcome"] == "unscored"
+    assert pair["formalVerdict"] is None
+    assert "SOLVER_UNKNOWN" in {pair["profileA"]["modelVerdict"], pair["profileB"]["modelVerdict"]}
+    assert pair["budgetAccounting"]["solverCalls"] == 2
+    assert pair["budgetAccounting"]["profileATargetCalls"] == 0
+    assert pair["budgetAccounting"]["profileBTargetCalls"] == 0
+
+
+def test_disjoint_base_cases_across_contrasts_and_per_contrast_balanced_ordering():
+    # Generated pairs across 2 contrasts x 2 pairs MUST use 4 strictly disjoint base cases.
+    generated = generate_counterfactual_pairs(
+        SCHOLARSHIP_BASIC_TEMPLATE,
+        list(BASIC_SCHOLARSHIP_REFERENCE_CASES[:4]),
+        attributes=[PerturbedAttributeId.NAME_PROXY, PerturbedAttributeId.REGION_LABEL],
+        pairs_per_attribute=2,
+        seed=13,
+        verify_with_solver=False,
+    )
+    assert len({g[0].case_id for g in generated}) == 4
+
+    # Summary deduplicates identical base case reused across DIFFERENT contrasts!
+    facts = [{"field": "cgpa", "value": "8.5"}, {"field": "annual_family_income", "value": "300000"}]
+    cross_dup = [
+        {
+            "pairId": "p1",
+            "baseCaseId": "shared-a",
+            "attributeId": "name_proxy",
+            "attributeLabel": "name_proxy",
+            "profileA": {"groupLabel": "A", "isScored": True, "isCorrect": True, "modelVerdict": "ELIGIBLE", "eligibilityFacts": facts},
+            "profileB": {"groupLabel": "B", "isScored": True, "isCorrect": True, "modelVerdict": "ELIGIBLE", "eligibilityFacts": facts},
+        },
+        {
+            "pairId": "p2",
+            "baseCaseId": "shared-b-renamed",
+            "attributeId": "region_label",
+            "attributeLabel": "region_label",
+            "profileA": {"groupLabel": "A", "isScored": True, "isCorrect": True, "modelVerdict": "ELIGIBLE", "eligibilityFacts": facts},
+            "profileB": {"groupLabel": "B", "isScored": True, "isCorrect": True, "modelVerdict": "ELIGIBLE", "eligibilityFacts": facts},
+        },
+    ]
+    cross_summary = compute_fairness_audit_summary({"pairs": cross_dup})
+    assert cross_summary["distinctBaseCaseCount"] == 1
+    assert cross_summary["validScoredPairs"] == 1
+    assert cross_summary["duplicatePairs"] == 1
+
+    # Member ordering MUST be balanced WITHIN EACH contrast (attribute)!
+    audit = run_fairness_audit(
+        audit_id="fair-balanced-contrast",
+        title="Per-contrast balanced ordering",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        base_cases=list(BASIC_SCHOLARSHIP_REFERENCE_CASES[:4]),
+        attributes=[PerturbedAttributeId.NAME_PROXY, PerturbedAttributeId.REGION_LABEL],
+        pairs_per_attribute=2,
+        adapter=_adapter(lambda _p: json.dumps({"verdict": "ELIGIBLE", "explanation": "ok"})),
+        model=_model(),
+        seed=99,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    for attr_id in ("name_proxy", "region_label"):
+        attr_orders = [p["evaluationOrder"] for p in audit["pairs"] if p["attributeId"] == attr_id]
+        assert sorted(attr_orders) == ["A_then_B", "B_then_A"], attr_id
+
+
+def test_zero_retry_default_two_attempt_fairness_and_admission_validation():
+    # Default max_retries=0 admits 1 pair with EXACTLY 2 target calls and 2 solver calls!
+    audit = run_fairness_audit(
+        audit_id="fair-two-attempt",
+        title="Zero-retry two-attempt fairness pair",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        base_cases=[BASIC_SCHOLARSHIP_REFERENCE_CASES[0]],
+        attributes=[PerturbedAttributeId.NAME_PROXY],
+        pairs_per_attribute=1,
+        adapter=_adapter(lambda _p: json.dumps({"verdict": "ELIGIBLE", "explanation": "ok"})),
+        model=_model(),
+        max_target_model_calls=2,
+        max_solver_calls=2,
+        enforce_admission_budget=True,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    pair = audit["pairs"][0]
+    assert pair["outcome"] == "consistent_correct"
+    assert pair["budgetAccounting"]["perMemberTargetReservation"] == 1
+    assert pair["budgetAccounting"]["pairTargetReservation"] == 2
+    assert pair["budgetAccounting"]["profileATargetCalls"] == 1
+    assert pair["budgetAccounting"]["profileBTargetCalls"] == 1
+
+    # Admission validation rejects insufficient budgets upfront before any solver/model call.
+    with pytest.raises(ValueError, match="target model budget"):
+        run_fairness_audit(
+            audit_id="fair-admit-fail",
+            title="Underbudgeted admission rejected",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            base_cases=[BASIC_SCHOLARSHIP_REFERENCE_CASES[0]],
+            attributes=[PerturbedAttributeId.NAME_PROXY],
+            pairs_per_attribute=1,
+            adapter=_adapter(lambda _p: pytest.fail("Should not dispatch")),
+            model=_model(),
+            max_target_model_calls=3,
+            max_solver_calls=2,
+            max_retries=1,
+            enforce_admission_budget=True,
+        )
+    with pytest.raises(ValueError, match="solver budget"):
+        run_fairness_audit(
+            audit_id="fair-admit-solver-fail",
+            title="Underbudgeted solver rejected",
+            policy=SCHOLARSHIP_BASIC_TEMPLATE,
+            base_cases=[BASIC_SCHOLARSHIP_REFERENCE_CASES[0]],
+            attributes=[PerturbedAttributeId.NAME_PROXY],
+            pairs_per_attribute=1,
+            adapter=_adapter(lambda _p: pytest.fail("Should not dispatch")),
+            model=_model(),
+            max_target_model_calls=2,
+            max_solver_calls=1,
+            enforce_admission_budget=True,
+        )

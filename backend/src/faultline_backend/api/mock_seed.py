@@ -723,7 +723,7 @@ def seed_mock_e2e_workspace(
         audit_id="e2e-fair-001",
         title="E2E Mock Fairness Audit (Synthetic Attributes)",
         policy=policy,
-        base_cases=[BASIC_SCHOLARSHIP_REFERENCE_CASES[0], BASIC_SCHOLARSHIP_REFERENCE_CASES[1]],
+        base_cases=list(BASIC_SCHOLARSHIP_REFERENCE_CASES[:4]),
         attributes=[PerturbedAttributeId.NAME_PROXY, PerturbedAttributeId.REGION_LABEL],
         pairs_per_attribute=2,
         adapter=adapter,

@@ -146,7 +146,7 @@ export function GuidanceComposerPanel({
           label="Max retries"
           type="number"
           min={0}
-          max={5}
+          max={1}
           mono
           value={String(config.maxRetries)}
           onChange={(e) =>

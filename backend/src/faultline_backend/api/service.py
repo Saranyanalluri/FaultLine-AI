@@ -37,6 +37,7 @@ from ..fairness import (
     PerturbedAttributeId,
     export_fairness_audit,
     run_fairness_audit,
+    validate_fairness_admission_budget,
 )
 from ..lockbox import DataPartition, LockboxIsolationError, SyntheticCaseRecord
 from ..minimizer import MinimizerConfig, Predicate, Strategy, Variant, minimize
@@ -1129,13 +1130,25 @@ def _register_routes(
                 status_code=404,
                 detail=f'Policy suite "{request.policy_suite_id}" was not found.',
             )
-        base_cases = _default_base_cases_for_policy(policy, min_count=request.pairs_per_attribute)
-        if len(base_cases) < request.pairs_per_attribute:
+        required_pairs = len(request.attributes) * request.pairs_per_attribute
+        try:
+            validate_fairness_admission_budget(
+                required_pairs,
+                max_target_model_calls=request.max_target_model_calls,
+                max_solver_calls=request.max_solver_calls,
+                max_retries=request.max_retries,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        base_cases = _default_base_cases_for_policy(policy, min_count=required_pairs)
+        if len(base_cases) < required_pairs:
             raise HTTPException(
                 status_code=422,
                 detail=(
                     f'Only {len(base_cases)} distinct verified base case(s) available for '
-                    f'policy "{policy.policy_id}"; requested {request.pairs_per_attribute}.'
+                    f'policy "{policy.policy_id}"; requested {required_pairs} disjoint pairs '
+                    f'({len(request.attributes)} contrast(s) x {request.pairs_per_attribute}).'
                 ),
             )
         audit_id = f"fair-{uuid.uuid4().hex[:8]}"
@@ -1150,6 +1163,8 @@ def _register_routes(
             model=model,
             max_target_model_calls=request.max_target_model_calls,
             max_solver_calls=request.max_solver_calls,
+            max_retries=request.max_retries,
+            enforce_admission_budget=True,
             solver_timeout_ms=settings.solver_timeout_ms,
             provenance=prov,
             recorded_at_iso=utc_now_iso(),

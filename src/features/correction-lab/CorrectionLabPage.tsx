@@ -35,7 +35,7 @@ const DEFAULT_DRAFT: CorrectionDraftConfig = {
   targetCategoryId: 'missing_information',
   ruleText:
     'When a required policy attribute is unknown, verify whether qualifying and disqualifying assignments both satisfy the known facts before choosing a definite verdict.',
-  maxRetries: 2,
+  maxRetries: 1,
   maxTargetModelCalls: 40,
   maxSolverCalls: 80,
   includeWitnessPrinciple: true,

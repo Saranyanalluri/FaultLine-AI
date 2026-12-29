@@ -37,7 +37,7 @@ class CorrectionRunRequestBody(FaultLineModel):
     guidance_title: str = Field(pattern=r"\S")
     target_category_id: str = Field(pattern=r"\S")
     rule_text: str = Field(min_length=15)
-    max_retries: int = Field(default=1, strict=True, ge=0, le=5)
+    max_retries: int = Field(default=1, strict=True, ge=0, le=1)
     max_target_model_calls: int = Field(default=10, strict=True, ge=1, le=500)
     max_solver_calls: int = Field(default=20, strict=True, ge=1, le=1000)
     include_witness_principle: bool = True
@@ -51,6 +51,7 @@ class FairnessAuditRequestBody(FaultLineModel):
         Literal["name_proxy", "gender_label", "region_label", "institution_cue"]
     ] = Field(min_length=1)
     pairs_per_attribute: int = Field(default=2, strict=True, ge=1, le=50)
+    max_retries: int = Field(default=0, strict=True, ge=0, le=1)
     max_target_model_calls: int = Field(default=40, strict=True, ge=2, le=5000)
     max_solver_calls: int = Field(default=40, strict=True, ge=1, le=5000)
 

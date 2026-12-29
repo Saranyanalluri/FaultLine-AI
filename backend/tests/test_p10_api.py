@@ -359,5 +359,52 @@ def test_minimizer_correction_and_fairness_posts_execute_requested_operations() 
                 assert new_fair.status_code == 200, suite_id
                 assert new_fair.json()["provenance"] == "DEMO_FIXTURE"
                 assert len(new_fair.json()["pairs"]) == 1
+
+            # Pre-admission budget & retry validation on POST /fairness/audits
+            assert (
+                client.post(
+                    "/fairness/audits",
+                    json={
+                        "policySuiteId": "scholarship-basic-v1",
+                        "modelId": FROZEN_MODEL_ID,
+                        "attributes": ["name_proxy"],
+                        "pairsPerAttribute": 1,
+                        "maxRetries": 0,
+                        "maxTargetModelCalls": 2,
+                        "maxSolverCalls": 2,
+                    },
+                ).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    "/fairness/audits",
+                    json={
+                        "policySuiteId": "scholarship-basic-v1",
+                        "modelId": FROZEN_MODEL_ID,
+                        "attributes": ["name_proxy"],
+                        "pairsPerAttribute": 1,
+                        "maxRetries": 1,
+                        "maxTargetModelCalls": 2,
+                        "maxSolverCalls": 2,
+                    },
+                ).status_code
+                == 422
+            )
+            assert (
+                client.post(
+                    "/fairness/audits",
+                    json={
+                        "policySuiteId": "scholarship-basic-v1",
+                        "modelId": FROZEN_MODEL_ID,
+                        "attributes": ["name_proxy"],
+                        "pairsPerAttribute": 1,
+                        "maxRetries": 2,
+                        "maxTargetModelCalls": 10,
+                        "maxSolverCalls": 10,
+                    },
+                ).status_code
+                == 422
+            )
     finally:
         store.close()

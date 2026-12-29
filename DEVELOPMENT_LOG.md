@@ -628,3 +628,21 @@ Resolved all remaining P8 and P9 defects without touching any top-level `faultli
 - Playwright live-backend E2E (`tests/browser/fullstack-live.spec.ts` vs `backend/run_service.py --mock-e2e`): **3 passed** (8.1s).
 - Documentation validation (`scripts/check_docs.py`): **PASS**.
 - No live Ollama inference, historical evidence modification, merge, or P12 work occurred.
+
+## 2026-12-29 — Third independent audit remediation (`ed37190` follow-up)
+
+Addressed all five remaining P8/P9 defects and coordinated retry accounting with P10/frontend (zero top-level `faultline_backend/*.py` changes; P6 contract files untouched):
+
+1. **No unauthorized duplicate retries on ambiguous timeouts (`correction/`, `transfer/`)**: Added `RETRY_HTTP_STATUSES = frozenset({429, 503})` and `is_safe_retry_call(call)` matching P6 (`adaptive_run.py`). `_evaluate_prompt_arm` now retries only on confirmed pre-send (`connection_not_established`) or explicit HTTP `429`/`503` failures; ambiguous `TIMEOUT` and unconfirmed `TRANSPORT_ERROR`/HTTP `500` record `deliveryUncertain=True` and suppress duplicate requests.
+2. **Both fairness profiles Z3-verified before dispatch (`fairness/`)**: Replaced per-profile `evaluate_case` calls in `run_fairness_audit` with paired pre-dispatch Z3 verification (`verify_policy` on both A and B charging 1 solver call each). Neither model call is dispatched until both return matching formal verdicts.
+3. **Solver `UNKNOWN` rejected without model dispatch (`fairness/`)**: Any non-verdict oracle status (`UNKNOWN` -> `SOLVER_UNKNOWN`, `TIMEOUT` -> `SOLVER_TIMEOUT`, `ERROR` -> `EXECUTION_ERROR`) or verdict mismatch records the pair as `unscored` with zero target model calls for either profile.
+4. **Disjoint base cases across contrasts & per-contrast balanced ordering (`fairness/`, `api/mock_seed.py`)**: `generate_counterfactual_pairs` partitions unique base cases into strictly disjoint slices across contrasts (requiring `len(base_cases) >= len(attributes) * pairs_per_attribute`). `compute_fairness_audit_summary` deduplicates globally across all contrasts. `run_fairness_audit` balances `A_then_B`/`B_then_A` within each contrast before shuffling execution order.
+5. **Zero-retry two-attempt fairness & pre-admission budget validation (`fairness/`, `api/models.py`, `api/service.py`, `CorrectionLabPage.tsx`, `GuidanceComposerPanel.tsx`)**: Defaulted `max_retries=0` in `run_fairness_audit` and `FairnessAuditRequestBody` (so 2 target calls admit 1 zero-retry pair), added `validate_fairness_admission_budget` and `enforce_admission_budget=True` on `POST /fairness/audits` (returning `422` upfront when underbudgeted or lacking disjoint base cases), and aligned `CorrectionRunRequestBody.max_retries` and Correction Lab UI (`maxRetries=1`, `max=1`) with the protocol cap.
+
+### Verification (measured)
+
+- Backend pytest (`backend/.venv/Scripts/python.exe -m pytest -q -rs`): **397 passed, 21 skipped, 0 failed, 0 errors** (418 collected; skips are 2 opt-in live Ollama tests, 1 private P5 archive replay test, and 18 private local P6 journal/recovery tests).
+- Frontend lint (`npm.cmd run lint`), unit tests (**127/127 passed**), and production build (`npm.cmd run build`): **passed**.
+- Playwright live-backend E2E (`tests/browser/fullstack-live.spec.ts` vs `--mock-e2e`): **3/3 passed** (9.2s).
+- Documentation validation (`scripts/check_docs.py`): **pending post-edit check**.
+- No live Ollama inference, historical evidence modification, merge, or P12 work occurred.

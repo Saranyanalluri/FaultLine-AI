@@ -821,3 +821,135 @@ def test_disclosed_or_contaminated_guidance_never_reaches_provider():
             freeze=True,
             frozen_at_iso=AT,
         )
+
+
+def test_ambiguous_timeout_does_not_duplicate_requests_in_correction_and_transfer():
+    disc_rec, disc_raw = _discovery_failure_pair(1, "ELIGIBLE", case_id="disc-to-01")
+    frozen = generate_corrective_guidance(
+        [disc_raw], guidance_id="guid-to-01", freeze=True, frozen_at_iso=AT
+    )
+    ho_rec = SyntheticCaseRecord(
+        record_id="ho-to-01",
+        partition=DataPartition.HELD_OUT_LOCKBOX,
+        applicant_case=_basic_case("ho-to-01", "9.0", "250000"),
+    )
+    lockbox = HeldOutLockbox([ho_rec])
+
+    # Ambiguous ReadTimeout with max_retries=1 MUST NOT trigger duplicate requests!
+    timeout_calls = 0
+
+    def timeout_handle(request: httpx.Request) -> httpx.Response:
+        nonlocal timeout_calls
+        timeout_calls += 1
+        raise httpx.ReadTimeout("Simulated ambiguous read timeout", request=request)
+
+    timeout_adapter = OllamaProviderAdapter(
+        inference_settings=BASELINE.inference_settings,
+        transport=httpx.MockTransport(timeout_handle),
+    )
+    corr_to = run_correction_evaluation(
+        run_id="corr-to-01",
+        experiment_id="exp-to",
+        title="Timeout no-retry guard (correction)",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        discovery_cases=[(disc_rec, disc_raw)],
+        guidance=frozen,
+        adapter=timeout_adapter,
+        model=_model(),
+        max_retries=1,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    assert timeout_calls == 2  # 1 retry-arm + 1 guided-arm; zero duplicate retries!
+    assert corr_to["cases"][0]["simpleRetry"]["responseVerdict"] == "MODEL_TIMEOUT"
+    assert corr_to["cases"][0]["simpleRetry"]["targetModelCalls"] == 1
+    assert corr_to["cases"][0]["simpleRetry"]["deliveryUncertain"] is True
+    assert corr_to["cases"][0]["evidenceGuided"]["deliveryUncertain"] is True
+
+    tx_calls = 0
+
+    def tx_timeout_handle(request: httpx.Request) -> httpx.Response:
+        nonlocal tx_calls
+        tx_calls += 1
+        raise httpx.ReadTimeout("Simulated ambiguous read timeout", request=request)
+
+    tx_to = run_transfer_evaluation(
+        transfer_run_id="tx-to-01",
+        linked_experiment_id="exp-to",
+        title="Timeout no-retry guard (transfer)",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        source_correction_cohort_id="corr-to-01",
+        source_correction_cohort_size=1,
+        held_out_split_id="ho-to",
+        held_out_lockbox=lockbox,
+        discovery_records=[disc_rec],
+        guidance=frozen,
+        adapter=OllamaProviderAdapter(
+            inference_settings=BASELINE.inference_settings,
+            transport=httpx.MockTransport(tx_timeout_handle),
+        ),
+        model=_model(),
+        max_retries=1,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    assert tx_calls == 2  # 1 baseline + 1 guided; zero duplicate retries!
+    assert tx_to["pairedMatrix"]["unscoredOrExcluded"] == 1
+
+    # Explicit HTTP 503 (safe per P6) IS allowed 1 retry; HTTP 500 (ambiguous) is NOT!
+    counts = {"503": 0, "500": 0}
+
+    def retry_503(request: httpx.Request) -> httpx.Response:
+        counts["503"] += 1
+        if counts["503"] == 1:
+            return httpx.Response(503, text="Service unavailable")
+        return httpx.Response(
+            200,
+            json={
+                "model": BASELINE.model_id,
+                "done": True,
+                "response": json.dumps({"verdict": "NOT_ELIGIBLE", "explanation": "ok"}),
+            },
+        )
+
+    res_503 = run_correction_evaluation(
+        run_id="corr-503",
+        experiment_id="exp-to",
+        title="Safe 503 retry",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        discovery_cases=[(disc_rec, disc_raw)],
+        guidance=frozen,
+        adapter=OllamaProviderAdapter(
+            inference_settings=BASELINE.inference_settings,
+            transport=httpx.MockTransport(retry_503),
+        ),
+        model=_model(),
+        max_retries=1,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    assert res_503["cases"][0]["simpleRetry"]["targetModelCalls"] == 2
+    assert res_503["cases"][0]["simpleRetry"]["isScored"] is True
+
+    def no_retry_500(request: httpx.Request) -> httpx.Response:
+        counts["500"] += 1
+        return httpx.Response(500, text="Internal error")
+
+    res_500 = run_correction_evaluation(
+        run_id="corr-500",
+        experiment_id="exp-to",
+        title="Ambiguous 500 no retry",
+        policy=SCHOLARSHIP_BASIC_TEMPLATE,
+        discovery_cases=[(disc_rec, disc_raw)],
+        guidance=frozen,
+        adapter=OllamaProviderAdapter(
+            inference_settings=BASELINE.inference_settings,
+            transport=httpx.MockTransport(no_retry_500),
+        ),
+        model=_model(),
+        max_retries=1,
+        provenance=DataProvenance.DEMO_FIXTURE,
+        recorded_at_iso=AT,
+    )
+    assert counts["500"] == 2  # 1 per arm; zero duplicate retries!
+    assert res_500["cases"][0]["simpleRetry"]["deliveryUncertain"] is True
