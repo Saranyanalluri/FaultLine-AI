@@ -33,6 +33,8 @@ The original and first-recovery evidence paths are `adaptive-results/<original m
 
 The collaborator branch added eight top-level Python modules to the P6 runtime package and changed existing entry points. `adaptive_run._execution_contract()` hashes the exact set of top-level Python files, and `p6_recovery_audit.restore()` compares the entire object before replay. A line-ending fix alone cannot remove the extra modules from that set. Keep the historical replay environment pinned alongside the integrated product. Do not regenerate approved manifests or disable the equality gate to make the historical tests pass.
 
+For exact P7 manifest reconstruction, use protected checkpoint `4e378220ffc9adce5362c271bfc6e64cdf605118`. The integration branch adds budget diagnostics to the reducer, so its reducer bytes differ from the historical approval. The preserved driver still verifies the exact source and manifest hashes. Use the pinned checkout to verify the approved archive and mocked tests to validate the integrated implementation.
+
 ## All 18 audit failures at collaborator commit
 
 The audit ran the private archive suite against isolated copies on commit `56e84e068f48fc5440905b621b0754d555766e1b`. P5 archive replay passed. All 18 P6 checks hit the common gate `ValueError: Original sources or runtime differ.` The eight setup errors occurred before their assertions ran. The failure list does not establish 18 independent implementation defects.

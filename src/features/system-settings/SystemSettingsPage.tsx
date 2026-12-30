@@ -35,6 +35,8 @@ export function SystemSettingsPage() {
     workspaceMode,
     enterDemoMode,
     exitDemoMode,
+    enterLiveBackendMode,
+    exitLiveBackendMode,
     lastConnectionMessage,
     checkBackendConnection,
     systemCapabilities,
@@ -84,7 +86,7 @@ export function SystemSettingsPage() {
       pushToast({
         title: connected ? 'Backend responded' : 'Backend not connected',
         description: connected
-          ? 'Health endpoint returned a valid JSON object.'
+          ? 'Health endpoint returned a valid JSON object. Click "Use live backend" to load data from FastAPI.'
           : 'Unable to verify a live FastAPI backend. Remaining in frontend preview.',
         tone: connected ? 'verified' : 'uncertainty',
       });
@@ -143,20 +145,46 @@ export function SystemSettingsPage() {
               honest Frontend Preview so synthetic fixtures are never mistaken for live results.
             </p>
           </div>
-          {workspaceMode === WorkspaceMode.DEMO_FIXTURES ? (
-            <Button variant="secondary" size="sm" onClick={exitDemoMode}>
-              Exit demonstration mode
-            </Button>
-          ) : (
-            <Button
-              variant="secondary"
-              size="sm"
-              leadingIcon={<FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />}
-              onClick={enterDemoMode}
-            >
-              Enter demonstration mode
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {workspaceMode === WorkspaceMode.LIVE_BACKEND ? (
+              <Button variant="secondary" size="sm" onClick={exitLiveBackendMode}>
+                Exit live backend
+              </Button>
+            ) : (
+              backendStatus === BackendConnectionStatus.CONNECTED && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    if (enterLiveBackendMode()) {
+                      pushToast({
+                        title: 'Live backend mode active',
+                        description:
+                          'Modules now query the connected FastAPI service without automatic demo fallback.',
+                        tone: 'verified',
+                      });
+                    }
+                  }}
+                >
+                  Use live backend
+                </Button>
+              )
+            )}
+            {workspaceMode === WorkspaceMode.DEMO_FIXTURES ? (
+              <Button variant="secondary" size="sm" onClick={exitDemoMode}>
+                Exit demonstration mode
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                size="sm"
+                leadingIcon={<FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />}
+                onClick={enterDemoMode}
+              >
+                Enter demonstration mode
+              </Button>
+            )}
+          </div>
         </CardContent>
       </Card>
 

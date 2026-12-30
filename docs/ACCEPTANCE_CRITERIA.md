@@ -30,6 +30,13 @@ This document maps backend phases P0–P7 to acceptance checks. Each check refer
 | P7 | P7.1 | R02 R06 R07 R17 | Require a verified discovery failure with matching raw evidence and regenerate its scored prompt and Z3 queries. Check every scored reduction with Z3 and isolate held-out records. |
 | P7 | P7.2 | R08 R12 R17 | Support all four failure predicates and three reduction strategies. Charge physical retries, distinguish unscored outcomes, and leave one-minimality unproven when evidence is incomplete. |
 | P7 | P7.3 | R04 R14 R17 | Record candidate decisions, counts and exact-value diffs. Export a credential-safe envelope with illustrative provenance for mock runs. Update the phase records. |
+| P8 | P8.1 | R02 R07 R18 | Bind archived correction evidence strictly to exact case ID, policy hash, prompt hash, oracle verdict, model identity, and allowed provenance. Preserve frozen baseline prompt `backend-scored-v1.0`. |
+| P8 | P8.2 | R02 R13 R18 | Require frozen guidance SHA-256 verification and fail closed (before any solver or model call) whenever any critical leakage check fails or discovery/held-out splits overlap. |
+| P9 | P9.1 | R06 R08 R19 | Reject duplicate/missing/blank fields in either fairness profile, assert rendered paired prompts differ strictly in the approved attribute line, and enforce solver and target-model budgets across generation and evaluation. |
+| P9 | P9.2 | R12 R19 | Suppress pooled McNemar p-values when base cases repeat or multiple attributes are pooled; apply Holm–Bonferroni correction to eligible per-attribute tests; preserve Wilson CI and zero-denominator null semantics. |
+| P10 | P10.1 | R03 R04 R08 R20 | Isolate P10 FastAPI code inside `faultline_backend.api` so top-level `*.py` SHA-256 hashes match P6 checkpoint `8d044b7` byte-for-byte. Reject empty/invalid experiment configs (`422`), missing correction sources (`404`), and mismatched model IDs (`422`). |
+| P10 | P10.2 | R03 R04 R20 | Execute requested experiments sequentially with cooperative cancellation, execute requested minimization/correction/fairness operations instead of returning cached/empty stubs, and report honest `503` when no inference adapter is attached. |
+| P11 | P11.1 | R12 R21 | Require explicit non-persisted `LIVE_BACKEND` activation, enable Minimizer/Correction/Fairness live submissions only when connected to a provider, prevent automatic demo fallback on failure, and verify end-to-end against `--mock-e2e`. |
 
 ## P1 Acceptance Status (Complete)
 

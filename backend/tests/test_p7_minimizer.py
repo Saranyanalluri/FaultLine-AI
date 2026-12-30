@@ -165,3 +165,108 @@ def test_disabling_conflict_protection_still_requires_the_failure():
     steps = result.record["steps"]
     assert any(s["decision"] == "reverted" and s["formalVerdict"] != "CONTRADICTORY" for s in steps)
     assert result.record["minimizedFormalVerdict"] == "CONTRADICTORY"
+
+
+@pytest.mark.parametrize(("limits", "reason"), [
+    ({"max_target_model_calls": 0}, "target_budget_exhausted"),
+    ({"max_solver_calls": 1}, "solver_budget_exhausted"),
+])
+def test_budget_exhaustion_leaves_minimality_unproven(limits, reason):
+    original, source = fixture(1, "ELIGIBLE")
+    result = run(
+        original,
+        source,
+        httpx.MockTransport(lambda _: pytest.fail("No candidate budget remains")),
+        **limits,
+    )
+    assert result.record["totalTargetModelCalls"] == 0
+    assert result.record["totalSolverCalls"] == 1
+    assert result.budget_exhausted is True
+    assert result.stop_reason == reason
+    assert result.mock_minimality_proven is None
+    assert result.record["isMinimalProven"] is None
+    assert any("Budget-limited" in msg for msg in result.record["diagnostics"])
+    assert any(source.evidence_id in msg for msg in result.record["diagnostics"])
+
+
+def test_model_digest_mismatch_rejected_before_dispatch():
+    original, source = fixture(1, "ELIGIBLE")
+    transport = httpx.MockTransport(lambda _: pytest.fail("Digest mismatch dispatched a request"))
+    tampered = source.model_copy(update={"model_digest": "f" * 64})
+    with pytest.raises(ValueError, match="frozen baseline"):
+        run(original, tampered, transport)
+
+
+def test_clause_ablation_nested_conditional_policy():
+    from faultline_backend import ApplicantCase, ApplicantFactEntry, FactAssertion, FactState, SCHOLARSHIP_CONDITIONAL_TEMPLATE
+
+    case = ApplicantCase.model_validate({
+        "schemaVersion": "1.0.0-provisional",
+        "caseId": "cond-nested-failure-1",
+        "label": "Nested conditional synthetic case",
+        "policyId": SCHOLARSHIP_CONDITIONAL_TEMPLATE.policy_id,
+        "policyVersion": SCHOLARSHIP_CONDITIONAL_TEMPLATE.policy_version,
+        "provenance": "local_draft",
+        "facts": [
+            {"fieldId": "full_time_enrollment", "state": "KNOWN", "assertions": [{"id": "a1", "value": "true", "sourceLabel": "synthetic"}]},
+            {"fieldId": "cgpa", "state": "KNOWN", "assertions": [{"id": "a2", "value": "7.0", "sourceLabel": "synthetic"}]},
+            {"fieldId": "annual_family_income", "state": "KNOWN", "assertions": [{"id": "a3", "value": "200000", "sourceLabel": "synthetic"}]},
+            {"fieldId": "merit_exception", "state": "KNOWN", "assertions": [{"id": "a4", "value": "true", "sourceLabel": "synthetic"}]},
+        ],
+    })
+    record = SyntheticCaseRecord(
+        record_id="cond-nested-failure-1",
+        partition=DataPartition.DISCOVERY,
+        applicant_case=case,
+    )
+    store = EvidenceStore()
+    evaluate_case(
+        SCHOLARSHIP_CONDITIONAL_TEMPLATE,
+        record,
+        experiment_id="archived-cond-fixture",
+        mutation_category="nested_conditions",
+        adapter=OllamaProviderAdapter(inference_settings=BASELINE.inference_settings, transport=mock_verdict("ELIGIBLE")),
+        model=OllamaModelInfo(model_id=BASELINE.model_id, digest=BASELINE.expected_model_digest),
+        budget=AttemptBudget(max_target_model_calls=1),
+        evidence_store=store,
+    )
+    source = store.records()[0].model_copy(update={"data_partition": "discovery"})
+    result = run(
+        Variant(SCHOLARSHIP_CONDITIONAL_TEMPLATE, record, ()),
+        source,
+        mock_verdict("ELIGIBLE"),
+        predicate=Predicate.EXACT,
+        strategy=Strategy.ABLATION,
+        max_target_model_calls=10,
+    )
+    assert result.record["originalFormalVerdict"] == "NOT_ELIGIBLE"
+    assert result.record["minimizedFormalVerdict"] == "NOT_ELIGIBLE"
+    assert result.record["originalFactCount"] == result.record["minimizedFactCount"]
+    assert any(diff["status"] == "redundant" for diff in result.record["clauseDiffs"])
+    assert result.record["isMinimalProven"] is None
+
+
+def test_export_redacts_secret_values_and_preserves_provenance():
+    original, source = fixture(1, "ELIGIBLE")
+    secret = "TOP-SECRET-VALUE-999"
+    distractor = PromptDistractor(attribute_id="note", value=secret)
+    store = EvidenceStore()
+    evaluate_case(
+        SCHOLARSHIP_BASIC_TEMPLATE,
+        original.record,
+        experiment_id="archived-source-secret",
+        mutation_category="irrelevant_information",
+        adapter=OllamaProviderAdapter(inference_settings=BASELINE.inference_settings, transport=mock_verdict("ELIGIBLE")),
+        model=OllamaModelInfo(model_id=BASELINE.model_id, digest=BASELINE.expected_model_digest),
+        budget=AttemptBudget(max_target_model_calls=1),
+        evidence_store=store,
+        distractors=(distractor,),
+    )
+    src = store.records()[0].model_copy(update={"data_partition": "discovery"})
+    result = run(Variant(SCHOLARSHIP_BASIC_TEMPLATE, original.record, (distractor,)), src, mock_verdict("ELIGIBLE"))
+    envelope = result.export(exported_at_iso=AT, secret_values=(secret,))
+    serialized = json.dumps(envelope)
+    assert secret not in serialized
+    assert envelope["credentialsExcluded"] is True
+    assert envelope["isDemoFixture"] is True
+    assert envelope["minimization"]["provenance"] == "DEMO_FIXTURE"

@@ -76,6 +76,8 @@ class Reduction:
     source_oracle: dict
     minimized: Variant
     mock_minimality_proven: bool | None
+    stop_reason: str = "unknown"
+    budget_exhausted: bool = False
 
     def export(self, *, exported_at_iso, secret_values=()):
         return sanitize_payload({
@@ -369,14 +371,23 @@ def _reduce(original, source, config, *, adapter, model, illustrative, minimizat
 
     minimized, proven = search(original, config, trial, exhausted) if reproduced else (original, None)
     final_eval, final_prompt = last_accepted or (None, original_prompt)
-    diagnostics = []
+    budget_hit = exhausted()
+    diagnostics = [f"Source evidence lineage: {source.evidence_id} (policy hash {source.policy_hash[:12]})."]
     if illustrative:
         diagnostics.append("Mock responses are illustrative and do not establish live-model failure preservation.")
     if not reproduced:
+        stop_reason = "source_not_reproduced"
         diagnostics.append("The archived failure did not reproduce on the source replay. No reductions were scored.")
-    if proven:
+    elif proven:
+        stop_reason = "exhausted_single_edits" if allowed_edits(minimized, config) else "no_allowed_edits"
         diagnostics.append("All permitted single edits were checked in this reduction run.")
-    elif reproduced:
+    elif budget_hit:
+        stop_reason = "target_budget_exhausted" if budget.remaining_target_calls == 0 else "solver_budget_exhausted"
+        diagnostics.append(
+            f"Budget-limited minimization stopped early ({stop_reason}); single-edit minimality is unproven."
+        )
+    else:
+        stop_reason = "unscored_candidate"
         diagnostics.append("The single-edit checks were incomplete in this reduction run.")
     before_nodes = {node.id: node for node in expression_nodes(original.policy.expression)}
     after_nodes = {node.id: node for node in expression_nodes(minimized.policy.expression)}
@@ -407,5 +418,13 @@ def _reduce(original, source, config, *, adapter, model, illustrative, minimizat
         "minimizedExpectedVerdict": None, "factDiffs": diffs, "clauseDiffs": clause_diffs,
         "steps": steps, "diagnostics": diagnostics, "recordedAtIso": recorded_at_iso, "provenance": provenance.value,
     }
-    return Reduction(record, tuple(evidence), source.evidence_id, source_oracle.model_dump(mode="json", by_alias=True),
-                     minimized, proven if illustrative else None)
+    return Reduction(
+        record,
+        tuple(evidence),
+        source.evidence_id,
+        source_oracle.model_dump(mode="json", by_alias=True),
+        minimized,
+        proven if illustrative else None,
+        stop_reason=stop_reason,
+        budget_exhausted=budget_hit,
+    )

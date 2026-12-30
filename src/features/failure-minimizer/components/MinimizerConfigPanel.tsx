@@ -22,17 +22,30 @@ export interface MinimizerConfigPanelProps {
   config: MinimizerDraftConfig;
   availableCaseIds: readonly string[];
   workspaceMode: WorkspaceMode;
+  providerConnected?: boolean;
+  submitting?: boolean;
+  submitError?: string | null;
   onChange: (next: MinimizerDraftConfig) => void;
+  onSubmit?: () => void;
 }
 
 export function MinimizerConfigPanel({
   config,
   availableCaseIds,
   workspaceMode,
+  providerConnected = false,
+  submitting = false,
+  submitError = null,
   onChange,
+  onSubmit,
 }: MinimizerConfigPanelProps) {
   const validation = validateMinimizerDraftConfig(config);
-  const canExecute = workspaceMode === WorkspaceMode.LIVE_BACKEND && validation.valid;
+  const canExecute =
+    workspaceMode === WorkspaceMode.LIVE_BACKEND &&
+    providerConnected &&
+    validation.valid &&
+    !submitting &&
+    Boolean(onSubmit);
 
   const selectedPredicate = FAILURE_PREDICATE_CATALOG.find((p) => p.id === config.predicateId);
   const selectedStrategy = MINIMIZER_STRATEGY_CATALOG.find((s) => s.id === config.strategyId);
@@ -164,16 +177,26 @@ export function MinimizerConfigPanel({
           variant="primary"
           size="sm"
           disabled={!canExecute}
+          onClick={onSubmit}
           title={
             canExecute
               ? 'Submit minimization run'
-              : 'Requires connected Python / FastAPI / Z3 backend'
+              : 'Requires connected Python / FastAPI / Z3 backend and inference provider'
           }
           leadingIcon={<Play className="h-3.5 w-3.5" aria-hidden="true" />}
         >
-          Run Minimization
+          {submitting ? 'Running Minimization…' : 'Run Minimization'}
         </Button>
       </div>
+
+      {submitError && (
+        <div
+          role="alert"
+          className="rounded-[6px] border border-[#5A2224] bg-[#211011] px-3.5 py-2.5 text-xs text-[#FCA5A5]"
+        >
+          {submitError}
+        </div>
+      )}
     </Card>
   );
 }

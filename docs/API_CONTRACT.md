@@ -2,7 +2,7 @@
 
 This document consolidates the complete HTTP/JSON contract expected by the FaultLine AI React frontend (`src/services/apiClient.ts`, `src/services/apiValidation.ts`, and `src/services/*Repository.ts`) when the separate Python / FastAPI / Z3 / Ollama backend is implemented.
 
-> **Status**: Provisional frontend-defined contract (`0.1.0-provisional`). The backend implements `GET /health`, `GET /policies`, `GET /policies/{policy_id}`, `POST /policies/validate`, and `POST /oracle/verify` (P2). All other endpoints in this contract are not live yet. `GET /health` reports `degraded` with `z3Available: true` and `ollamaAvailable: false` until Ollama inference exists.
+> **Status**: Provisional frontend-defined contract (`0.1.0-provisional`). P10 implements the FastAPI routes listed below inside the isolated `faultline_backend.api` subpackage (preserving top-level `faultline_backend/*.py` byte-identical to P6 checkpoint `8d044b7`). It provides SQLite persistence (`FaultLineStore`), strict config validation, sequential execution with cooperative cancellation, exact model matching, real `/minimizer/runs` & `/correction/runs` execution, credential redaction, and honest default availability (`GET /health` reports `degraded` with `z3Available: true` and `ollamaAvailable: false` until a real Ollama inference adapter is attached). Execution endpoints requiring a model return `503` when no inference adapter is attached. An explicit `--mock-e2e` flag attaches a deterministic offline mock provider strictly tagging generated records `DEMO_FIXTURE` / `illustrative_only`.
 
 ---
 
@@ -102,6 +102,7 @@ All paths are relative to `baseUrl`. Path parameters are URL-encoded with `encod
 | Method | Path | Request Body | Response Schema | Validator (`apiValidation.ts`) |
 | --- | --- | --- | --- | --- |
 | `GET` | `/health` | — | `BackendHealthResponse` | `validateBackendHealthResponse` |
+| `GET` | `/settings` | — | Public non-secret config + `z3Version` + `mockInferenceActive` | Server-side sanitized payload |
 | `GET` | `/experiments` | — | `ExperimentMetadata[]` | `validateExperimentMetadataList` |
 | `GET` | `/command-center/summary?experiment_id={id}` | — | `CommandCenterSummary` | `validateCommandCenterSummary` |
 

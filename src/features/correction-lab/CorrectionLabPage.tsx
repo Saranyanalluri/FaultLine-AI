@@ -10,7 +10,7 @@ import {
   Select,
   StatusBadge,
 } from '../../components/ui';
-import { loadCorrectionRuns } from '../../services';
+import { createApiClient, loadCorrectionRuns } from '../../services';
 import { useAppState } from '../../state';
 import {
   DataProvenance,
@@ -35,7 +35,7 @@ const DEFAULT_DRAFT: CorrectionDraftConfig = {
   targetCategoryId: 'missing_information',
   ruleText:
     'When a required policy attribute is unknown, verify whether qualifying and disqualifying assignments both satisfy the known facts before choosing a definite verdict.',
-  maxRetries: 2,
+  maxRetries: 1,
   maxTargetModelCalls: 40,
   maxSolverCalls: 80,
   includeWitnessPrinciple: true,
@@ -51,11 +51,25 @@ export function CorrectionLabPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [draft, setDraft] = useState<CorrectionDraftConfig>(DEFAULT_DRAFT);
+  const [providerConnected, setProviderConnected] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setMessage(null);
+    setSubmitError(null);
+
+    if (workspaceMode === WorkspaceMode.LIVE_BACKEND) {
+      const client = createApiClient(preferences.apiBaseUrlDraft);
+      void client.listProviders().then((pRes) => {
+        if (cancelled) return;
+        setProviderConnected(pRes.ok && pRes.data.some((p) => p.connected));
+      });
+    } else {
+      setProviderConnected(false);
+    }
 
     void loadCorrectionRuns({
       workspaceMode,
@@ -102,6 +116,26 @@ export function CorrectionLabPage() {
     () => activeRun?.cases.map((c) => c.caseId) ?? [],
     [activeRun],
   );
+
+  const handleSubmitCorrection = async () => {
+    if (workspaceMode !== WorkspaceMode.LIVE_BACKEND || !providerConnected) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const client = createApiClient(preferences.apiBaseUrlDraft);
+      const res = await client.startCorrectionRun(draft);
+      if (!res.ok) {
+        setSubmitError(res.error.message);
+        return;
+      }
+      setRuns((prev) => [res.data, ...prev.filter((r) => r.runId !== res.data.runId)]);
+      setSelectedRunId(res.data.runId);
+      setSelectedCaseId(res.data.cases[0]?.caseId ?? '');
+      setProvenance(res.provenance);
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -196,7 +230,11 @@ export function CorrectionLabPage() {
         config={draft}
         availableCaseIds={availableCaseIds}
         workspaceMode={workspaceMode}
+        providerConnected={providerConnected}
+        submitting={submitting}
+        submitError={submitError}
         onChange={setDraft}
+        onSubmit={() => void handleSubmitCorrection()}
       />
 
       {loading ? (

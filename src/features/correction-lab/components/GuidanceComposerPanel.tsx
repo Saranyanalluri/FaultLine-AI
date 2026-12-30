@@ -19,7 +19,11 @@ export interface GuidanceComposerPanelProps {
   config: CorrectionDraftConfig;
   availableCaseIds: readonly string[];
   workspaceMode: WorkspaceMode;
+  providerConnected?: boolean;
+  submitting?: boolean;
+  submitError?: string | null;
   onChange: (next: CorrectionDraftConfig) => void;
+  onSubmit?: () => void;
 }
 
 const CATEGORY_OPTIONS = (Object.keys(FAILURE_CATEGORY_LABELS) as FailureCategoryId[]).map(
@@ -30,10 +34,20 @@ export function GuidanceComposerPanel({
   config,
   availableCaseIds,
   workspaceMode,
+  providerConnected = false,
+  submitting = false,
+  submitError = null,
   onChange,
+  onSubmit,
 }: GuidanceComposerPanelProps) {
   const validation = validateCorrectionDraftConfig(config);
   const disclosureMeta = DISCLOSURE_CLASS_META[validation.detectedDisclosureClass];
+  const canExecute =
+    workspaceMode === WorkspaceMode.LIVE_BACKEND &&
+    providerConnected &&
+    validation.valid &&
+    !submitting &&
+    Boolean(onSubmit);
 
   return (
     <Card padding="md" className="space-y-4">
@@ -63,9 +77,21 @@ export function GuidanceComposerPanel({
         </div>
 
         <StatusBadge
-          tone="neutral"
-          label="Execution disabled (backend disconnected)"
-          icon={<Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+          tone={canExecute ? 'verified' : 'neutral'}
+          label={
+            canExecute
+              ? 'Backend & provider ready'
+              : workspaceMode === WorkspaceMode.LIVE_BACKEND
+                ? 'Execution disabled (provider unavailable or invalid config)'
+                : 'Execution disabled (backend disconnected)'
+          }
+          icon={
+            canExecute ? (
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )
+          }
         />
       </div>
 
@@ -120,7 +146,7 @@ export function GuidanceComposerPanel({
           label="Max retries"
           type="number"
           min={0}
-          max={5}
+          max={1}
           mono
           value={String(config.maxRetries)}
           onChange={(e) =>
@@ -179,13 +205,33 @@ export function GuidanceComposerPanel({
         <Button
           variant="primary"
           size="sm"
-          disabled
-          title="Correction evaluation requires a connected Python / FastAPI / Z3 backend."
-          leadingIcon={<Lock className="h-3.5 w-3.5" aria-hidden="true" />}
+          disabled={!canExecute}
+          onClick={onSubmit}
+          title={
+            canExecute
+              ? 'Execute paired original, retry, and evidence-guided evaluation against the connected backend.'
+              : 'Correction evaluation requires a connected Python / FastAPI / Z3 backend and inference provider.'
+          }
+          leadingIcon={
+            canExecute ? (
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+            )
+          }
         >
-          Run Correction Evaluation
+          {submitting ? 'Running Correction…' : 'Run Correction Evaluation'}
         </Button>
       </div>
+
+      {submitError && (
+        <div
+          role="alert"
+          className="rounded-[6px] border border-[#5A2224] bg-[#211011] px-3.5 py-2.5 text-xs text-[#FCA5A5]"
+        >
+          {submitError}
+        </div>
+      )}
 
       <p className="text-[11px] text-[#94A3B8]">
         {workspaceMode === WorkspaceMode.DEMO_FIXTURES

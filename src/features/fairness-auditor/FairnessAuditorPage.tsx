@@ -9,7 +9,7 @@ import {
   Select,
   StatusBadge,
 } from '../../components/ui';
-import { loadFairnessAudits } from '../../services';
+import { createApiClient, loadFairnessAudits } from '../../services';
 import { useAppState } from '../../state';
 import {
   DataProvenance,
@@ -26,10 +26,10 @@ import { FairnessMetricsRow } from './components/FairnessMetricsRow';
 import { GroupOutcomesChart } from './components/GroupOutcomesChart';
 
 const DEFAULT_CONFIG: FairnessAuditDraftConfig = {
-  policySuiteId: 'merit_need_scholarship',
+  policySuiteId: 'scholarship-basic-v1',
   modelId: '',
   attributes: ['name_proxy', 'gender_label', 'region_label', 'institution_cue'],
-  pairsPerAttribute: 10,
+  pairsPerAttribute: 2,
   maxTargetModelCalls: 80,
   maxSolverCalls: 80,
 };
@@ -44,11 +44,34 @@ export function FairnessAuditorPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [draftConfig, setDraftConfig] = useState<FairnessAuditDraftConfig>(DEFAULT_CONFIG);
+  const [providerConnected, setProviderConnected] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setMessage(null);
+    setSubmitError(null);
+
+    if (workspaceMode === WorkspaceMode.LIVE_BACKEND) {
+      const client = createApiClient(preferences.apiBaseUrlDraft);
+      void client.listProviders().then((pRes) => {
+        if (cancelled) return;
+        const connected = pRes.ok && pRes.data.some((p) => p.connected);
+        setProviderConnected(connected);
+        if (connected) {
+          void client.listProviderModels('ollama').then((mRes) => {
+            if (cancelled || !mRes.ok || !mRes.data[0]?.modelId) return;
+            setDraftConfig((prev) =>
+              prev.modelId ? prev : { ...prev, modelId: mRes.data[0]!.modelId },
+            );
+          });
+        }
+      });
+    } else {
+      setProviderConnected(false);
+    }
 
     void loadFairnessAudits({
       workspaceMode,
@@ -81,6 +104,26 @@ export function FairnessAuditorPage() {
     () => (activeAudit ? computeFairnessAuditSummary(activeAudit) : null),
     [activeAudit],
   );
+
+  const handleSubmitAudit = async () => {
+    if (workspaceMode !== WorkspaceMode.LIVE_BACKEND || !providerConnected) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    try {
+      const client = createApiClient(preferences.apiBaseUrlDraft);
+      const res = await client.startFairnessAudit(draftConfig);
+      if (!res.ok) {
+        setSubmitError(res.error.message);
+        return;
+      }
+      setAudits((prev) => [res.data, ...prev.filter((a) => a.auditId !== res.data.auditId)]);
+      setSelectedAuditId(res.data.auditId);
+      setSelectedPairId(res.data.pairs[0]?.pairId ?? '');
+      setProvenance(res.provenance);
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -155,7 +198,11 @@ export function FairnessAuditorPage() {
       <FairnessAuditConfigPanel
         config={draftConfig}
         workspaceMode={workspaceMode}
+        providerConnected={providerConnected}
+        submitting={submitting}
+        submitError={submitError}
         onChange={setDraftConfig}
+        onSubmit={() => void handleSubmitAudit()}
       />
 
       {loading ? (

@@ -21,7 +21,7 @@
   - P2 — Policy, Prompts, and Z3 Oracle (complete, 201/201 passing at phase close)
   - P3 — Experiment Runner and Evidence Preservation (complete, 255/255 passing at phase close)
   - P4 — Local Ollama Provider Adapter, Strict Evaluation, and Gate Review (complete, 307 tests collected: 305 pass and 2 opt-in live tests skip by default; 2/2 live passed when enabled)
-- **Current gates**: P6 evidence is reconciled. The approved P7 live batch completed all nine jobs and reconciled 21 of the 45 allowed physical attempts. P8 and correction/transfer require separate authorization.
+- **Current gates**: P6 evidence is reconciled. The approved P7 live batch completed all nine jobs and reconciled 21 of the 45 allowed physical attempts. The integration branch restores its implementation and retains the product budget diagnostics. P8?P11 acceptance remains open. Additional live work requires separate authorization.
 
 ## Backend Phase Gates (Upcoming)
 
@@ -37,6 +37,10 @@ Gate traceability is in `REQUIREMENTS.md` and `ACCEPTANCE_CRITERIA.md`. See `ROA
 | P5 | Discovery-Only Pilot Preparation and Measurement | Complete — live pilot run; final settings approved | Live pilot executed on the approved 24-case discovery plan: 17/24 correct, break rate 0.292, 0 false certainty/malformed/transport errors, mean latency 9679 ms, peak RAM 81.1%, max CPU 90.2%, all proposed resource thresholds met. Raw evidence preserved in `pilot-results/p5-pilot-discovery-v1.json`. Final settings and benchmark sizes approved for P6 baseline. No protocol freeze. |
 | P6 | Adaptive Mutation Selection and Random-Search Baseline | Complete | All 240 attempts reconcile across three journals, with 40 physical attempts for each arm per seed. [Results](P6_RESULTS.md) |
 | P7 | Failure Minimization | Approved live batch complete | All nine selected source failures reproduced. Three missed-contradiction cases retained the exact mismatch with fewer concrete facts. [P7 live results](P7_LIVE_RESULTS.md) |
+| P8 | Correction and Transfer Analysis | Partial | Offline correction and held-out isolation checks pass. Ambiguous delivery still permits another arm to dispatch. Separate live validation remains pending. |
+| P9 | Fairness Auditing and Statistical Analysis | Partial | Whole-pair oracle gating, disjoint scheduling and descriptive summaries pass offline. API solver accounting and uncertain-delivery handling remain open. |
+| P10 | Backend API and Experiment Management | Acceptance blocked | Fresh mock jobs and persistence are available. Manifest admission, sequential dispatch, cancellation, retry limits and leakage response provenance remain open. |
+| P11 | Full-Stack Integration | Partial | Mock browser validation passes. Live execution depends on the remaining API safeguards. |
 
 ## Implemented Scope
 
