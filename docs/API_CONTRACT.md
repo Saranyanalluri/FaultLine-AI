@@ -170,7 +170,9 @@ All paths are relative to `baseUrl`. Path parameters are URL-encoded with `encod
 | `GET` | `/transfer/runs` | — | `TransferRunRecord[]` | `validateTransferRunList` |
 | `GET` | `/transfer/runs/{run_id}` | — | `TransferRunRecord` | `validateTransferRunRecord` |
 | `GET` | `/transfer/runs/{run_id}/export` | — | `TransferAnalysisExportEnvelope` | `validateTransferExportEnvelope` |
-| `POST` | `/transfer/runs/{run_id}/leakage-check` | — | `LeakageCheckItem[]` | `validateLeakageCheckList` |
+| `POST` | `/transfer/runs/{run_id}/leakage-check` | — | Stored `LeakageCheckItem[]` with `X-FaultLine-Leakage-Mode: stored` | `validateStoredLeakageChecks` |
+
+The leakage endpoint returns the records saved with the transfer run. It does not run verification again. The response exposes the stored-results header to cross-origin clients and uses `Cache-Control: no-store`. The client rejects missing or unrecognized provenance and labels the displayed status as stored.
 
 ### Fairness Auditor (`/fairness`)
 | Method | Path | Request Body | Response Schema | Validator |
@@ -179,6 +181,8 @@ All paths are relative to `baseUrl`. Path parameters are URL-encoded with `encod
 | `GET` | `/fairness/audits/{audit_id}` | — | `FairnessAuditRunRecord` | `validateFairnessAuditRunRecord` |
 | `POST` | `/fairness/audits` | `FairnessAuditDraftConfig` | `FairnessAuditRunRecord` | `validateFairnessAuditRunRecord` |
 | `GET` | `/fairness/audits/{audit_id}/export` | — | `FairnessExportEnvelope` | `validateFairnessExportEnvelope` |
+
+The fairness solver cap covers whole Z3 oracle invocations, each with two internal queries. The API reserves two invocations per pair before any generated base is verified. Bundled reference cases require only the pair proofs. When new bases are needed, the generator receives a bounded candidate window from the remaining allowance and charges every candidate whose oracle runs, including uncertain verdicts. If the window yields too few verified distinct bases, the API returns 422 before target dispatch. New audit records expose the base, pair and total charges under `solverAccounting`.
 
 ### Experiment Registry (`/experiments`)
 | Method | Path | Request Body | Response Schema | Validator |
@@ -244,3 +248,25 @@ Backend export serializers must recursively strip any API keys, tokens, secrets,
 7. **HTTP Status Accuracy**: Return `404` when an explicit `case_id` / `experiment_id` / `run_id` is absent (never silently substitute another record), `422` for validation failures, and `500`/`503` for provider failures. The `/oracle/verify` endpoint follows its existing frontend response contract by returning HTTP `200` with `status: "timeout" | "unknown" | "error"` for solver failures, and `422` for invalid input.
 8. **Plain-Text Untrusted Fields**: Return model outputs and event messages as raw text strings; the frontend never renders them as HTML.
 9. **Empty Collections vs. Errors**: Return HTTP `200` with `[]` when no records exist so the frontend distinguishes `empty` from `unavailable` and `failed`.
+
+## Operator-approved inference dispatch
+
+The integrated API requires an operator-approved manifest before a non-demo experiment, correction run or fairness audit can send a model request. Programmatic transfer and auxiliary guidance calls require an approved dispatcher session for their operation. The HTTP Transfer Analysis routes read saved results. The HTTP Failure Minimizer remains mock-only, and historical P5?P7 experiments retain their pinned execution and replay procedures.
+
+Start the integrated API with `--approved-inference SHA256 MANIFEST` for each already approved manifest and `--inference-journal PATH` for a separate local SQLite ledger. Supply `--inference-integrity-key PATH` to a private file containing 32 random raw bytes. Keep the key apart from the SQLite journal and out of source control. The same key must be supplied when reopening that journal. The SHA-256 comes from operator approval and must match the exact manifest bytes. A request supplies that digest in `X-FaultLine-Manifest-Sha256`. The header selects an existing approval. It cannot add a manifest or approve a run. Leave these options unset for an API without real inference attached. `--mock-e2e` uses only mock HTTP and cannot be combined with the operator approvals.
+
+A version 1 manifest binds a unique `run_id`, `operation`, `request_sha256`, exact `model_id`, `model_digest`, `inference_settings`, ordered unique `prompt_text_sha256s`, `max_attempts` and `max_retries`. Hash the validated request with aliases and defaults included. The per-prompt hash covers the actual Ollama `system` and `prompt` fields. Both hashes use UTF-8 JSON with sorted keys, compact separators and literal Unicode. Use discovery-only mock execution to prepare prompt plans where applicable. A real run needs separate authorization. The retry limit is zero or one per logical prompt and every physical attempt consumes the same manifest cap.
+
+One process-wide lock serializes provider calls, and the ledger excludes a second outstanding reservation across processes that share its database. Run the integrated service with one authorized journal. Each reservation commits before the request. The response receipt, its HMAC-SHA256 chain head and any stop reason commit in one transaction. The chain authenticates the receipt content, retry and uncertainty flags, its reservation and manifest link, the timestamps and the sequence. The dispatcher verifies the chain on reopen, before admission and reservation, and before appending receipts. `InferenceDispatcher.verify_receipts()` verifies it offline. A cancelled run cannot reserve a new request. A pause can defer even a pending retry, and cancellation takes effect before the next reservation. An already reserved attempt can settle after cancellation. The dispatcher checks the pinned model digest before dispatch and verifies the model name reported in a successful generation reply. It also verifies any reported digest. A reply with missing or mismatched identity is preserved in the journal as an unscored provider error, and the run halts without a retry. The dispatcher enforces the existing RAM limits and keeps the response if a sampled resource breach requires stopping.
+
+Retries require a confirmed pre-connection failure or HTTP 429/503. Ambiguous delivery, including a read timeout or an ambiguous response to a permitted retry, halts all remaining dispatch for that run. The UI receives unscored records where an arm was skipped. An unsettled reservation after interruption remains charged and blocks the shared journal. The product does not automatically retry, resume or reopen that run. Use the pinned replay lane for historical approvals and raw evidence.
+
+The product ledger detects edits, missing records and inconsistent receipt ordering. It cannot detect replacement with a complete older authenticated snapshot without an external checkpoint. Unsealed product journals are rejected without rewriting them. The historical P6 and P7 replay lanes retain their own evidence formats.
+
+## Browser execution capabilities
+
+`GET /providers` reports `executionCapabilities` for minimization, correction and fairness. Each entry reports `unavailable`, `mock` or `approved_manifest` and a reason. Provider connectivity alone does not enable submissions. The HTTP minimizer reports unavailable for a non-demo provider, while saved minimization results remain readable.
+
+Correction and fairness display a manifest SHA-256 input only in the approved-manifest mode. The digest is held in the active page session and sent as `X-FaultLine-Manifest-Sha256`. The server checks that the approval exists for the operation, matches the exact request, and has not been consumed. The correction guidance ID is derived from the manifest run ID so the guided prompt can be reproduced for approval. Rejections appear with the backend reason. A rejected submission leaves the displayed records and workspace mode in place. Explicit mock execution requires no manifest and shows illustrative provenance.
+
+The browser regression fixture in `backend/tests/browser_manifest_app.py` runs a loopback FastAPI instance with a mock transport and disposable journal. Its browser checks use `FAULTLINE_E2E_APPROVED_BACKEND_URL`. The standard `--mock-e2e` tests still use `FAULTLINE_E2E_BACKEND_URL`.

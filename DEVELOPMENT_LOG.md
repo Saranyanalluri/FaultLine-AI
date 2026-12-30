@@ -671,3 +671,40 @@ Addressed all five remaining P8/P9 defects and coordinated retry accounting with
 
 - Combined protected checkpoint `4e378220` and collaborator commit `fb626ce` on a separate integration branch. Preserved the P7 live driver, tests, plan and verified results. Added the collaborator's budget-exhaustion and stop-reason interface to the shared reducer while retaining its replay and evidence callbacks.
 - Historical replay uses the exact protected checkpoint and approved source hashes. The integrated reducer is covered separately with mocked inference. See the [pinned replay procedure](docs/P6_REPLAY_CONTRACT.md#replay-procedure).
+
+## Shared inference dispatch on the integration branch
+
+- Added exact operator manifest admission, a shared sequential provider boundary, a distinct SQLite reservation and receipt journal, deterministic prompt binding, and retry, cancellation and uncertain-delivery controls. Integrated experiment, correction and fairness routes use the dispatcher. Programmatic transfer and auxiliary guidance accept manifest-bound sessions. No live work was authorized or executed.
+- The [operator and evidence contract](docs/API_CONTRACT.md#operator-approved-inference-dispatch) documents the new ledger, one-shot approvals and halt behavior. P6/P7 archive replay and all protected source files use the existing pinned checkpoint.
+
+## Stored leakage provenance and fairness solver accounting
+
+- Reproduced the mock HTTP fairness request that made 25 base-generation oracle invocations and 24 pair proofs under a cap of 24. Base generation now has a bounded allowance after reserving both profile proofs for every requested pair. Base and pair charges are reported separately.
+- The leakage endpoint labels saved results explicitly, and the client requires that provenance before presenting an archived status.
+- Independently exercised correction, transfer and fairness with two cases or pairs through the approved dispatcher. First-call timeouts, timeouts on a permitted retry and timeouts after a completed call all halted the remaining run. Tests used synthetic data and mock HTTP.
+
+## Final independent integration audit
+
+- Repeated offline acceptance on the integrated working tree and reverified the historical P5 through P7 evidence. The 51 established checks passed. Independent probes reproduced cross-policy held-out fact overlap, dispatch before complete correction validation, provider response identity and receipt integrity gaps, and the HTTP minimizer capability mismatch.
+- Reconciled phase and requirement records with the [final integration audit](docs/INTEGRATION_FINAL_AUDIT.md). No new checkpoint was created because the gates did not all pass. No live inference or P12 work occurred.
+
+## Targeted integration evidence integrity remediation
+
+- Fixed cross-policy normalized-fact overlap and whole-cohort correction proof preflight. Added fail-closed provider reply identity checks and keyed custody checks for dispatch receipts.
+- Kept historical evidence and the P6 and P7 replay lane intact. The separate product receipt ledger can be verified without inference. The original audit and the remaining gates are recorded in the [integration audit](docs/INTEGRATION_FINAL_AUDIT.md#targeted-remediation).
+
+## Browser capability and manifest integration
+
+- Connected the minimizer, correction and fairness controls to operation-level FastAPI capabilities. Unavailable minimization stays disabled. Approved correction and fairness submissions carry their operator-supplied digest in the manifest header, with backend rejection reasons shown in place.
+- Added a separate approved-manifest browser fixture with mocked inference and a disposable journal. The [API contract](docs/API_CONTRACT.md#browser-execution-capabilities) describes the capability and manifest flow.
+
+## Final follow-up acceptance audit
+
+- Replayed the 51 established checks and the five prior boundary probes. The original receipt immutability and provider connectivity assertions still fail literally. Follow-up probes verified fail-closed receipt tamper detection and correct operation-level availability. Mock browser acceptance exercised positive and rejected manifest submissions for both correction and fairness.
+- [Prepared a descriptive-only P9 scope for explicit approval](docs/P9_DESCRIPTIVE_SCOPE_APPROVAL.md). The deferrals remain open under the existing acceptance requirements. No checkpoint was created and P12 remains blocked.
+
+## Conditional P9 scope and P12 proposals
+
+- Recorded the owner's conditional approval, preserved the original acceptance clauses and documented the unresolved organizer requirement. Prepared offline correction, transfer and fairness cohorts and exact proposed model and solver ceilings. No held-out data was opened and no live inference was executed.
+
+- Authorized a local development checkpoint on the integration branch with full P9 acceptance and organizer compliance pending.

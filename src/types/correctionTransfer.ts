@@ -117,6 +117,7 @@ export interface CorrectionRunRecord {
 }
 
 export interface CorrectionDraftConfig {
+  modelId?: string;
   sourceCaseId: string;
   guidanceTitle: string;
   targetCategoryId: FailureCategoryId;
@@ -226,6 +227,11 @@ export interface LeakageCheckItem {
   status: LeakageCheckStatus;
   detail: string;
   overlapCount: number | null;
+}
+
+export interface StoredLeakageChecks {
+  mode: 'stored';
+  checks: readonly LeakageCheckItem[];
 }
 
 export interface TransferStatisticalEvidence {

@@ -25,6 +25,7 @@ from ..evaluation import (
     EvaluationPopulation,
     ReasoningFailureClass,
 )
+from ..dispatch import require_inference_session, uncertain_delivery
 from ..evidence import RawEvidenceRecord
 from ..lockbox import DataPartition, LockboxIsolationError, PromptCaseInput, PromptFact, SyntheticCaseRecord
 from ..ollama_adapter import (
@@ -621,6 +622,7 @@ def generate_corrective_guidance(
     if adapter is not None and model is not None:
         if budget is None:
             raise ValueError("AttemptBudget is required when using a GenAI adapter for guidance.")
+        adapter = require_inference_session(adapter, "guidance")
         budget.charge_auxiliary_attempt()
         synth_prompt = _build_guidance_generation_prompt(patterns)
         call = adapter.generate(
@@ -797,13 +799,15 @@ def _evaluate_prompt_arm(
 ) -> tuple[dict[str, Any], Optional[FormalVerdict], bool]:
     """Execute one evaluation arm against the target adapter using matched budget."""
 
-    if oracle_status != "verdict" or formal_verdict is None:
+    if adapter.halted or oracle_status != "verdict" or formal_verdict is None:
         return (
             {
                 "armId": arm_id,
                 "label": label,
-                "responseVerdict": "SOLVER_UNKNOWN" if oracle_status == "unknown" else "SOLVER_TIMEOUT",
-                "responseSummary": f"Solver status: {oracle_status}; model call skipped.",
+                "responseVerdict": ("EXECUTION_ERROR" if adapter.halted else
+                                    "SOLVER_UNKNOWN" if oracle_status == "unknown" else "SOLVER_TIMEOUT"),
+                "responseSummary": ("Dispatch halted after the preceding model attempt."
+                                    if adapter.halted else f"Solver status: {oracle_status}; model call skipped."),
                 "isCorrect": None,
                 "isScored": False,
                 "targetModelCalls": 0,
@@ -837,7 +841,7 @@ def _evaluate_prompt_arm(
             total_tokens += (call.prompt_eval_count or 0) + (call.eval_count or 0)
 
         if call.status in (OllamaCallStatus.TRANSPORT_ERROR, OllamaCallStatus.TIMEOUT):
-            if is_safe_retry_call(call) and max_retries >= 1:
+            if is_safe_retry_call(call) and max_retries >= 1 and not adapter.halted:
                 try:
                     budget.charge_transport_retry(f"{case_id}:{arm_id}")
                 except (BudgetExhaustedError, RetryLimitExceededError):
@@ -854,9 +858,7 @@ def _evaluate_prompt_arm(
                     if call.prompt_eval_count is not None or call.eval_count is not None:
                         has_tokens = True
                         total_tokens += (call.prompt_eval_count or 0) + (call.eval_count or 0)
-            elif not is_safe_retry_call(call):
-                # Ambiguous timeout or unconfirmed transport failure: do NOT send duplicate request.
-                delivery_uncertain = True
+        delivery_uncertain = uncertain_delivery(call)
     except BudgetExhaustedError as exc:
         return (
             {
@@ -1129,6 +1131,7 @@ def run_correction_evaluation(
         )
         prepared.append((record, source_evidence, case_distractors, baseline_prompt))
 
+    adapter = require_inference_session(adapter, "correction")
     settings = inference_settings or adapter.default_inference_settings
     retry_budget = AttemptBudget(
         max_target_model_calls=max_target_model_calls,
@@ -1142,7 +1145,9 @@ def run_correction_evaluation(
     case_rows: list[dict[str, Any]] = []
     regression_case_ids: list[str] = []
 
-    for record, source_evidence, case_distractors, baseline_prompt in prepared:
+    # Recheck every archived verdict before any baseline or guided model call.
+    cohort_oracles = []
+    for record, source_evidence, _, _ in prepared:
         retry_budget.charge_solver_invocation()
         oracle = verify_policy(
             policy,
@@ -1155,7 +1160,11 @@ def run_correction_evaluation(
             oracle_verdict=oracle.verdict,
             oracle_status=oracle.status,
         )
+        cohort_oracles.append(oracle)
 
+    for (record, source_evidence, case_distractors, baseline_prompt), oracle in zip(
+        prepared, cohort_oracles, strict=True
+    ):
         disclosure = assess_guidance_disclosure(
             guidance.rule_text,
             source_case_id=record.applicant_case.case_id,
@@ -1337,6 +1346,8 @@ def run_correction_evaluation(
             f"({', '.join(regression_case_ids) if regression_case_ids else 'none'})."
         ),
     ]
+    if adapter.halted:
+        notes.append("Dispatch halted. Remaining arms were left unscored.")
     if provenance is DataProvenance.DEMO_FIXTURE:
         notes.append("Mocked inference provider — results are illustrative, not live model measurements.")
 
@@ -1356,7 +1367,8 @@ def run_correction_evaluation(
         "aggregates": aggregates,
         "cases": case_rows,
         "provenance": provenance.value,
-        "status": "illustrative_only" if provenance is DataProvenance.DEMO_FIXTURE else "completed",
+        "status": ("illustrative_only" if provenance is DataProvenance.DEMO_FIXTURE else
+                   "unavailable" if adapter.halted else "completed"),
         "notes": notes,
         "createdAtIso": timestamp,
     }

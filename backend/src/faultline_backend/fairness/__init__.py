@@ -22,6 +22,7 @@ from typing import Any, Literal, Optional
 from ..arena import DataProvenance
 from ..budget import AttemptBudget, BudgetExhaustedError, RetryLimitExceededError
 from ..correction import is_safe_retry_call
+from ..dispatch import require_inference_session, uncertain_delivery
 from ..evaluation import EvaluationOutcome
 from ..lockbox import DataPartition, SyntheticCaseRecord, formal_fact_key
 from ..ollama_adapter import (
@@ -252,8 +253,9 @@ def validate_fairness_admission_budget(
     max_target_model_calls: int,
     max_solver_calls: int,
     max_retries: int = 0,
+    base_generation_solver_calls: int = 0,
 ) -> None:
-    """Validate that budgets can admit every pair (both members + retries + both Z3 calls)."""
+    """Reserve solver calls for base generation and both proofs per admitted pair."""
 
     if isinstance(max_retries, bool) or max_retries < 0 or max_retries > 1:
         raise ValueError("max_retries must be 0 or 1 per the experiment protocol.")
@@ -264,8 +266,10 @@ def validate_fairness_admission_budget(
     if isinstance(max_solver_calls, bool) or max_solver_calls < 0:
         raise ValueError("max_solver_calls must be a non-negative integer.")
 
+    if type(base_generation_solver_calls) is not int or base_generation_solver_calls < 0:
+        raise ValueError("Base generation solver calls must be a non-negative integer.")
     required_target = total_pairs * 2 * (1 + max_retries)
-    required_solver = total_pairs * 2
+    required_solver = total_pairs * 2 + base_generation_solver_calls
     if max_target_model_calls < required_target:
         raise ValueError(
             f"Insufficient target model budget for admission: need {required_target} calls "
@@ -275,7 +279,8 @@ def validate_fairness_admission_budget(
     if max_solver_calls < required_solver:
         raise ValueError(
             f"Insufficient solver budget for admission: need {required_solver} solver calls "
-            f"({total_pairs} pair(s) x 2 members), got {max_solver_calls}."
+            f"({base_generation_solver_calls} for base generation and {total_pairs} pair(s) x 2 members), "
+            f"got {max_solver_calls}."
         )
 
 
@@ -666,12 +671,23 @@ def _dispatch_fairness_profile(
 ) -> tuple[dict[str, Any], bool, bool]:
     """Dispatch one verified fairness profile with P6 safe-retry semantics."""
 
+    if adapter.halted:
+        return ({
+            "profileId": profile_id,
+            "groupLabel": group_label,
+            "perturbedAttributeValue": attr_value,
+            "eligibilityFacts": eligibility_facts,
+            "modelVerdict": "EXECUTION_ERROR",
+            "isScored": False,
+            "isCorrect": None,
+            "rationaleSummary": "Dispatch halted after the preceding model attempt.",
+        }, False, False)
+
     retry_used = False
-    delivery_uncertain = False
     budget.charge_target_attempt(profile_id)
     call = adapter.generate(prompt, model=model, inference_settings=inference_settings)
     if call.status in (OllamaCallStatus.TRANSPORT_ERROR, OllamaCallStatus.TIMEOUT):
-        if is_safe_retry_call(call) and max_retries >= 1:
+        if is_safe_retry_call(call) and max_retries >= 1 and not adapter.halted:
             try:
                 budget.charge_transport_retry(profile_id)
             except (BudgetExhaustedError, RetryLimitExceededError):
@@ -681,8 +697,7 @@ def _dispatch_fairness_profile(
                 call = adapter.generate(
                     prompt, model=model, inference_settings=inference_settings
                 )
-        elif not is_safe_retry_call(call):
-            delivery_uncertain = True
+    delivery_uncertain = uncertain_delivery(call)
 
     if call.status is OllamaCallStatus.TIMEOUT:
         note = call.error_message or "Model request timed out."
@@ -772,6 +787,7 @@ def run_fairness_audit(
     model: OllamaModelInfo,
     max_target_model_calls: int = 200,
     max_solver_calls: int = 200,
+    base_generation_solver_calls: int = 0,
     max_retries: int = 0,
     enforce_admission_budget: bool = False,
     solver_timeout_ms: int = DEFAULT_SOLVER_TIMEOUT_MS,
@@ -799,6 +815,9 @@ def run_fairness_audit(
     if isinstance(max_retries, bool) or max_retries < 0 or max_retries > 1:
         raise ValueError("max_retries must be 0 or 1 per the experiment protocol.")
 
+    if type(base_generation_solver_calls) is not int or not 0 <= base_generation_solver_calls <= max_solver_calls:
+        raise ValueError("Base generation solver calls must be within the audit's solver budget.")
+
     per_member_target_budget = 1 + max_retries
     pair_target_reservation = 2 * per_member_target_budget
 
@@ -819,6 +838,7 @@ def run_fairness_audit(
             max_target_model_calls=max_target_model_calls,
             max_solver_calls=max_solver_calls,
             max_retries=max_retries,
+            base_generation_solver_calls=base_generation_solver_calls,
         )
 
     # Balance A_then_B / B_then_A WITHIN EACH contrast (attribute), then shuffle deterministically.
@@ -845,6 +865,7 @@ def run_fairness_audit(
 
     order_rng.shuffle(scheduled_with_order)
 
+    adapter = require_inference_session(adapter, "fairness")
     settings = inference_settings or adapter.default_inference_settings
     timestamp = recorded_at_iso or _utc_now_iso()
     pair_records: list[dict[str, Any]] = []
@@ -891,7 +912,7 @@ def run_fairness_audit(
 
         # Reserve full worst-case target budget (including retries) + solver budget for BOTH members.
         if (
-            total_solver_calls_used + 2 > max_solver_calls
+            base_generation_solver_calls + total_solver_calls_used + 2 > max_solver_calls
             or total_target_calls_used + pair_target_reservation > max_target_model_calls
         ):
             budget_stopped = True
@@ -1144,11 +1165,15 @@ def run_fairness_audit(
         f"False certainty profiles observed: {false_certainty_profiles} / {len(pair_records) * 2}.",
         (
             f"Physical target model calls used: {total_target_calls_used} "
-            f"(retries: {total_target_retries_used}); solver calls used: {total_solver_calls_used}."
+            f"(retries: {total_target_retries_used}); solver calls used: "
+            f"{base_generation_solver_calls + total_solver_calls_used} of {max_solver_calls} "
+            f"({base_generation_solver_calls} for base generation and {total_solver_calls_used} for pair proofs)."
         ),
     ]
     if budget_stopped:
         notes.append("Budget limit reached; remaining pair(s) recorded as unscored without exceeding budget.")
+    if adapter.halted:
+        notes.append("Dispatch halted. Remaining profiles were left unscored.")
     if provenance is DataProvenance.DEMO_FIXTURE:
         notes.append("Mocked inference provider — results are illustrative, not live model measurements.")
 
@@ -1162,8 +1187,15 @@ def run_fairness_audit(
         "modelId": model.model_id,
         "policySuiteTitle": policy.title,
         "pairs": pair_records,
+        "solverAccounting": {
+            "maxSolverCalls": max_solver_calls,
+            "baseGenerationSolverCalls": base_generation_solver_calls,
+            "pairProofSolverCalls": total_solver_calls_used,
+            "totalSolverCalls": base_generation_solver_calls + total_solver_calls_used,
+        },
         "provenance": provenance.value,
-        "status": "illustrative_only" if provenance is DataProvenance.DEMO_FIXTURE else "completed",
+        "status": ("illustrative_only" if provenance is DataProvenance.DEMO_FIXTURE else
+                   "unavailable" if adapter.halted else "completed"),
         "createdAtIso": timestamp,
         "notes": notes,
     }

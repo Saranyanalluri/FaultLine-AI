@@ -101,7 +101,7 @@ describe('F6 Correction Lab & Transfer Analysis', () => {
       guidanceTitle: 'Leaked example',
       targetCategoryId: 'rule_precedence',
       ruleText: 'The answer is NOT_ELIGIBLE for DEMO-A-118.',
-      maxRetries: 2,
+      maxRetries: 1,
       maxTargetModelCalls: 20,
       maxSolverCalls: 40,
       includeWitnessPrinciple: false,
@@ -115,7 +115,7 @@ describe('F6 Correction Lab & Transfer Analysis', () => {
       guidanceTitle: '',
       targetCategoryId: 'missing_information',
       ruleText: 'too short',
-      maxRetries: 9,
+      maxRetries: 2,
       maxTargetModelCalls: 0,
       maxSolverCalls: 2000,
       includeWitnessPrinciple: true,
@@ -260,6 +260,25 @@ describe('F6 Correction Lab & Transfer Analysis', () => {
     const parsedTx = JSON.parse(txJson);
     assert.equal(parsedTx.isDemoFixture, true);
     assert.equal(parsedTx.populationTag, 'held_out_transfer');
+  });
+
+  it('tags archived leakage checks and rejects responses without stored provenance', async () => {
+    const checks = [{ id: 'exact_case_id_overlap', status: 'clear' }];
+    for (const mode of ['stored', '', 'fresh']) {
+      const client = createApiClient('http://127.0.0.1:8000', {
+        fetchImpl: async () => new Response(JSON.stringify(checks), {
+          headers: { 'Content-Type': 'application/json', 'X-FaultLine-Leakage-Mode': mode },
+        }),
+      });
+      const result = await client.checkTransferLeakage('archived');
+      if (mode === 'stored') {
+        assert.equal(result.ok, true);
+        if (result.ok) assert.deepEqual(result.data, { mode: 'stored', checks });
+      } else {
+        assert.equal(result.ok, false);
+        if (!result.ok) assert.equal(result.error.code, 'SCHEMA_MISMATCH');
+      }
+    }
   });
 
   it('returns UNAVAILABLE for all 8 provisional F6 API endpoints when unconfigured', async () => {

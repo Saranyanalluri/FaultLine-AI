@@ -43,14 +43,14 @@ export function LeakageAndStatsPanel({
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="space-y-1">
             <h2 className="font-display text-base font-semibold text-[#F1F5F9]">
-              Dataset Separation &amp; Leakage Checks
+              Stored Dataset Separation &amp; Leakage Checks
             </h2>
             <p className="text-xs text-[#94A3B8]">
-              Verifies that Population A guidance sources remain disjoint from unseen Population B
-              cases.
+              Results recorded with this transfer run for Population A guidance sources and the
+              held-out Population B cases.
             </p>
           </div>
-          <StatusBadge tone={overallMeta.tone} label={overallMeta.label} />
+          <StatusBadge tone={overallMeta.tone} label={`Stored status · ${overallMeta.label}`} />
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">

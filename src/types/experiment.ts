@@ -361,12 +361,22 @@ export interface ExperimentExportEnvelope {
 }
 
 /** Provisional FastAPI backend contracts (proposed; not implemented yet). */
+export type InferenceOperation = 'minimization' | 'correction' | 'fairness';
+
+export interface InferenceCapability {
+  mode: 'unavailable' | 'mock' | 'approved_manifest';
+  reason: string;
+  requestTimeoutMs?: number;
+  solverTimeoutMs?: number;
+}
+
 export interface ProviderDescriptor {
   providerId: ProviderId;
   label: string;
   connected: boolean;
   supportsSeed: boolean;
   supportsPauseResume: boolean;
+  executionCapabilities?: Partial<Record<InferenceOperation, InferenceCapability>>;
   message?: string;
 }
 

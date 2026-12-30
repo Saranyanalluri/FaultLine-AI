@@ -10,7 +10,7 @@ import { PERTURBED_ATTRIBUTE_LABELS, validateFairnessDraftConfig } from '../../.
 export interface FairnessAuditConfigPanelProps {
   config: FairnessAuditDraftConfig;
   workspaceMode: WorkspaceMode;
-  providerConnected?: boolean;
+  executionReady?: boolean;
   submitting?: boolean;
   submitError?: string | null;
   onChange: (next: FairnessAuditDraftConfig) => void;
@@ -27,7 +27,7 @@ const ALL_ATTRIBUTES: readonly PerturbedAttributeId[] = [
 export function FairnessAuditConfigPanel({
   config,
   workspaceMode,
-  providerConnected = false,
+  executionReady = false,
   submitting = false,
   submitError = null,
   onChange,
@@ -36,7 +36,7 @@ export function FairnessAuditConfigPanel({
   const validation = validateFairnessDraftConfig(config);
   const canExecute =
     workspaceMode === WorkspaceMode.LIVE_BACKEND &&
-    providerConnected &&
+    executionReady &&
     validation.valid &&
     !submitting &&
     Boolean(onSubmit);
@@ -65,10 +65,8 @@ export function FairnessAuditConfigPanel({
           tone={canExecute ? 'verified' : 'neutral'}
           label={
             canExecute
-              ? 'Backend & provider ready'
-              : workspaceMode === WorkspaceMode.LIVE_BACKEND
-                ? 'Execution disabled (provider unavailable or invalid config)'
-                : 'Execution disabled (backend disconnected)'
+              ? 'Ready to submit'
+              : 'Execution unavailable'
           }
           icon={
             canExecute ? (
@@ -102,7 +100,7 @@ export function FairnessAuditConfigPanel({
           label="Pairs per attribute"
           type="number"
           min={1}
-          max={200}
+          max={50}
           mono
           value={String(config.pairsPerAttribute)}
           onChange={(e) =>
@@ -125,6 +123,24 @@ export function FairnessAuditConfigPanel({
               maxTargetModelCalls: Number.parseInt(e.target.value || '0', 10),
             })
           }
+        />
+        <Input
+          label="Max Z3 solver calls"
+          type="number"
+          min={1}
+          max={5000}
+          mono
+          value={String(config.maxSolverCalls)}
+          onChange={(e) => onChange({ ...config, maxSolverCalls: Number(e.target.value) })}
+        />
+        <Input
+          label="Max retries"
+          type="number"
+          min={0}
+          max={1}
+          mono
+          value={String(config.maxRetries ?? 0)}
+          onChange={(e) => onChange({ ...config, maxRetries: Number(e.target.value) })}
         />
       </div>
 
@@ -168,12 +184,7 @@ export function FairnessAuditConfigPanel({
               <strong className="font-mono text-[#F1F5F9]">
                 {config.attributes.length * config.pairsPerAttribute}
               </strong>{' '}
-              pairs ({config.attributes.length * config.pairsPerAttribute * 2} profile prompts).{' '}
-              {workspaceMode === WorkspaceMode.DEMO_FIXTURES
-                ? 'Demo mode displays synthetic fixtures only.'
-                : canExecute
-                  ? 'Backend connected — ready to execute synthetic counterfactual audit.'
-                  : 'Backend disconnected — execution disabled.'}
+              pairs ({config.attributes.length * config.pairsPerAttribute * 2} profile prompts).
             </span>
           )}
         </div>
@@ -186,7 +197,7 @@ export function FairnessAuditConfigPanel({
           title={
             canExecute
               ? 'Execute synthetic counterfactual fairness audit on connected backend.'
-              : 'Counterfactual fairness audits require a connected Python / FastAPI / Z3 backend and inference provider.'
+              : undefined
           }
           leadingIcon={
             canExecute ? (

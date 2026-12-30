@@ -249,12 +249,12 @@ def validate_experiment_config_dict(config: Any) -> tuple[list[dict[str, Any]], 
                 }
             )
         max_retries = budget_cfg.get("maxRetries", 1)
-        if isinstance(max_retries, bool) or not isinstance(max_retries, int) or not (0 <= max_retries <= 10):
+        if isinstance(max_retries, bool) or not isinstance(max_retries, int) or not (0 <= max_retries <= 1):
             issues.append(
                 {
                     "severity": "error",
                     "code": "INVALID_RETRY_LIMIT",
-                    "message": "budget.maxRetries must be an integer between 0 and 10.",
+                    "message": "budget.maxRetries must be an integer between 0 and 1.",
                     "fieldSection": "budget",
                     "targetField": "budget.maxRetries",
                 }

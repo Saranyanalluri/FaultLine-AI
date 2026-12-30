@@ -78,6 +78,8 @@ test.describe('full-stack live backend integration (controlled mock E2E)', () =>
     await nav.getByRole('link', { name: 'Transfer Analysis', exact: true }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Transfer Analysis' })).toBeVisible();
     await expect(page.getByLabel('Held-out evaluation run')).toHaveValue('e2e-tx-001');
+    await expect(page.getByRole('heading', { name: 'Stored Dataset Separation & Leakage Checks' })).toBeVisible();
+    await expect(page.getByText(/^Stored status /)).toBeVisible();
 
     // Fairness Auditor
     await nav.getByRole('link', { name: 'Fairness Auditor', exact: true }).click();
@@ -147,6 +149,7 @@ test.describe('full-stack live backend integration (controlled mock E2E)', () =>
     await page.getByLabel('Failure predicate').selectOption('contradiction_missed_preserved');
     await minBtn.click();
     await expect(page.getByLabel('Case ID').first()).toHaveValue('ref-basic-contradictory');
+    await expect(page.getByText('Controlled mock result (DEMO_FIXTURE)', { exact: true })).toBeVisible();
 
     // Correction Lab: actually submit POST /correction/runs
     await nav.getByRole('link', { name: 'Correction Lab', exact: true }).click();
@@ -157,6 +160,7 @@ test.describe('full-stack live backend integration (controlled mock E2E)', () =>
     await page.getByLabel('Source failure case ID').selectOption('ref-basic-contradictory');
     await corrBtn.click();
     await expect(page.getByRole('heading', { name: 'E2E Live Conflict Rule' })).toBeVisible();
+    await expect(page.getByText('Controlled mock result (DEMO_FIXTURE)', { exact: true })).toBeVisible();
 
     // Fairness Auditor: actually submit POST /fairness/audits
     await nav.getByRole('link', { name: 'Fairness Auditor', exact: true }).click();
@@ -166,6 +170,7 @@ test.describe('full-stack live backend integration (controlled mock E2E)', () =>
     await page.getByLabel('Pairs per attribute').fill('1');
     await fairBtn.click();
     await expect(page.getByRole('heading', { name: /Fairness Audit \(Scholarship/ })).toBeVisible();
+    await expect(page.getByText('Controlled mock result (DEMO_FIXTURE)', { exact: true })).toBeVisible();
 
     await context.close();
   });

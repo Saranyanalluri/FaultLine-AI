@@ -19,6 +19,7 @@ import type {
   FairnessExportEnvelope,
   FormalVerificationEvidence,
   LeakageCheckItem,
+  StoredLeakageChecks,
   MinimizerExportEnvelope,
   OracleVerifyResponse,
   PolicyDocument,
@@ -36,7 +37,7 @@ export type ValidationOutcome<T> =
   | { ok: true; value: T }
   | { ok: false; message: string };
 
-export type ResponseValidator<T> = (payload: unknown) => ValidationOutcome<T>;
+export type ResponseValidator<T> = (payload: unknown, headers?: Headers) => ValidationOutcome<T>;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -303,7 +304,20 @@ export const validateOracleVerifyResponse: ResponseValidator<OracleVerifyRespons
 export const validateProviderDescriptorList: ResponseValidator<ProviderDescriptor[]> = (payload) =>
   isArrayOf(
     payload,
-    (item) => isPlainObject(item) && isNonEmptyString(item.providerId) && isString(item.label),
+    (item) => {
+      if (!isPlainObject(item) || !isNonEmptyString(item.providerId) || !isString(item.label)) return false;
+      const capabilities = item.executionCapabilities;
+      return capabilities === undefined || (
+        isPlainObject(capabilities) && Object.values(capabilities).every((capability) =>
+          isPlainObject(capability) &&
+          (capability.mode === 'unavailable' || capability.mode === 'mock' || capability.mode === 'approved_manifest') &&
+          isNonEmptyString(capability.reason) &&
+          [capability.requestTimeoutMs, capability.solverTimeoutMs].every((timeout) =>
+            timeout === undefined || (typeof timeout === 'number' && Number.isFinite(timeout) && timeout > 0),
+          ),
+        )
+      );
+    },
     'ProviderDescriptor',
   );
 
@@ -486,6 +500,14 @@ export const validateLeakageCheckList: ResponseValidator<LeakageCheckItem[]> = (
     (item) => isPlainObject(item) && isNonEmptyString(item.id) && isString(item.status),
     'LeakageCheckItem',
   );
+
+export const validateStoredLeakageChecks: ResponseValidator<StoredLeakageChecks> = (payload, headers) => {
+  if (headers?.get('X-FaultLine-Leakage-Mode') !== 'stored') {
+    return { ok: false, message: 'Missing stored leakage provenance.' };
+  }
+  const checks = validateLeakageCheckList(payload);
+  return checks.ok ? { ok: true, value: { mode: 'stored', checks: checks.value } } : checks;
+};
 
 export const validateFairnessAuditRunRecord: ResponseValidator<FairnessAuditRunRecord> = (
   payload,

@@ -10,8 +10,10 @@ import {
   Select,
   StatusBadge,
 } from '../../components/ui';
-import { createApiClient, resolveMinimizationByCaseId } from '../../services';
+import { resolveMinimizationByCaseId } from '../../services';
 import { useAppState } from '../../state';
+import { InferenceSubmissionNotice } from '../shared/inference/InferenceSubmissionNotice';
+import { useInferenceSubmission } from '../shared/inference/useInferenceSubmission';
 import {
   DataProvenance,
   FailureMinimizationRecord,
@@ -47,27 +49,13 @@ export function FailureMinimizerPage() {
     solverTimeoutMs: 5000,
     preserveKnownConflicts: true,
   });
-  const [providerConnected, setProviderConnected] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const inference = useInferenceSubmission('minimization', workspaceMode, preferences.apiBaseUrlDraft);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setNotFoundCaseId(null);
     setStatusMessage(null);
-    setSubmitError(null);
-
-    if (workspaceMode === WorkspaceMode.LIVE_BACKEND) {
-      const client = createApiClient(preferences.apiBaseUrlDraft);
-      void client.listProviders().then((pRes) => {
-        if (cancelled) return;
-        setProviderConnected(pRes.ok && pRes.data.some((p) => p.connected));
-      });
-    } else {
-      setProviderConnected(false);
-    }
-
     void resolveMinimizationByCaseId({
       workspaceMode,
       caseId: requestedCaseId,
@@ -109,28 +97,18 @@ export function FailureMinimizerPage() {
     [records],
   );
 
-  const handleSubmitMinimization = async () => {
-    if (workspaceMode !== WorkspaceMode.LIVE_BACKEND || !providerConnected) return;
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      const client = createApiClient(preferences.apiBaseUrlDraft);
-      const res = await client.startMinimizationRun(draftConfig);
-      if (!res.ok) {
-        setSubmitError(res.error.message);
-        return;
-      }
-      setRecords((prev) => [
-        res.data,
-        ...prev.filter((r) => r.minimizationId !== res.data.minimizationId),
-      ]);
-      setSelectedRecord(res.data);
+  const handleSubmitMinimization = () => inference.submit(
+    draftConfig,
+    (client, options) => client.startMinimizationRun(draftConfig, options),
+    (record) => {
+      setRecords((prev) => [record, ...prev.filter((r) => r.minimizationId !== record.minimizationId)]);
+      setSelectedRecord(record);
       setNotFoundCaseId(null);
-      setProvenance(res.provenance);
-    } finally {
-      setSubmitting(false);
-    }
-  };
+      setProvenance(record.provenance);
+    },
+  );
+
+  const displayProvenance = selectedRecord?.provenance ?? provenance;
 
   return (
     <div className="space-y-6">
@@ -141,16 +119,18 @@ export function FailureMinimizerPage() {
         metadata={
           <StatusBadge
             tone={
-              provenance === DataProvenance.DEMO_FIXTURE
+              displayProvenance === DataProvenance.DEMO_FIXTURE
                 ? 'uncertainty'
-                : provenance === DataProvenance.BACKEND_VERIFIED
+                : displayProvenance === DataProvenance.BACKEND_VERIFIED
                   ? 'verified'
                   : 'neutral'
             }
             label={
-              provenance === DataProvenance.DEMO_FIXTURE
-                ? 'DEMO_FIXTURE — not executed'
-                : provenance === DataProvenance.BACKEND_VERIFIED
+              displayProvenance === DataProvenance.DEMO_FIXTURE
+                ? workspaceMode === WorkspaceMode.LIVE_BACKEND
+                  ? 'Controlled mock result (DEMO_FIXTURE)'
+                  : 'DEMO_FIXTURE — not executed'
+                : displayProvenance === DataProvenance.BACKEND_VERIFIED
                   ? 'Backend verified'
                   : 'Minimizer disconnected'
             }
@@ -219,13 +199,14 @@ export function FailureMinimizerPage() {
         </div>
       )}
 
+      <InferenceSubmissionNotice {...inference} />
       <MinimizerConfigPanel
         config={draftConfig}
         availableCaseIds={availableCaseIds}
         workspaceMode={workspaceMode}
-        providerConnected={providerConnected}
-        submitting={submitting}
-        submitError={submitError}
+        executionReady={inference.canSubmit}
+        submitting={inference.submitting}
+        submitError={inference.submitError}
         onChange={setDraftConfig}
         onSubmit={() => void handleSubmitMinimization()}
       />

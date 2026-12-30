@@ -326,8 +326,12 @@ export function validateFairnessDraftConfig(config: FairnessAuditDraftConfig): {
   if (config.attributes.length === 0) {
     errors.push('Select at least one irrelevant attribute dimension to perturb.');
   }
-  if (!Number.isInteger(config.pairsPerAttribute) || config.pairsPerAttribute < 1 || config.pairsPerAttribute > 200) {
-    errors.push('Pairs per attribute must be an integer between 1 and 200.');
+  if (!Number.isInteger(config.pairsPerAttribute) || config.pairsPerAttribute < 1 || config.pairsPerAttribute > 50) {
+    errors.push('Pairs per attribute must be an integer between 1 and 50.');
+  }
+  const retries = config.maxRetries ?? 0;
+  if (retries !== 0 && retries !== 1) {
+    errors.push('Max retries must be 0 or 1.');
   }
   if (!Number.isInteger(config.maxTargetModelCalls) || config.maxTargetModelCalls < 2 || config.maxTargetModelCalls > 5000) {
     errors.push('Max target model calls must be an integer between 2 and 5000.');

@@ -823,7 +823,7 @@ def test_disclosed_or_contaminated_guidance_never_reaches_provider():
         )
 
 
-def test_ambiguous_timeout_does_not_duplicate_requests_in_correction_and_transfer():
+def test_ambiguous_timeout_halts_correction_and_transfer_before_other_arm():
     disc_rec, disc_raw = _discovery_failure_pair(1, "ELIGIBLE", case_id="disc-to-01")
     frozen = generate_corrective_guidance(
         [disc_raw], guidance_id="guid-to-01", freeze=True, frozen_at_iso=AT
@@ -860,11 +860,11 @@ def test_ambiguous_timeout_does_not_duplicate_requests_in_correction_and_transfe
         provenance=DataProvenance.DEMO_FIXTURE,
         recorded_at_iso=AT,
     )
-    assert timeout_calls == 2  # 1 retry-arm + 1 guided-arm; zero duplicate retries!
+    assert timeout_calls == 1
     assert corr_to["cases"][0]["simpleRetry"]["responseVerdict"] == "MODEL_TIMEOUT"
     assert corr_to["cases"][0]["simpleRetry"]["targetModelCalls"] == 1
     assert corr_to["cases"][0]["simpleRetry"]["deliveryUncertain"] is True
-    assert corr_to["cases"][0]["evidenceGuided"]["deliveryUncertain"] is True
+    assert corr_to["cases"][0]["evidenceGuided"]["targetModelCalls"] == 0
 
     tx_calls = 0
 
@@ -893,7 +893,7 @@ def test_ambiguous_timeout_does_not_duplicate_requests_in_correction_and_transfe
         provenance=DataProvenance.DEMO_FIXTURE,
         recorded_at_iso=AT,
     )
-    assert tx_calls == 2  # 1 baseline + 1 guided; zero duplicate retries!
+    assert tx_calls == 1
     assert tx_to["pairedMatrix"]["unscoredOrExcluded"] == 1
 
     # Explicit HTTP 503 (safe per P6) IS allowed 1 retry; HTTP 500 (ambiguous) is NOT!
@@ -951,5 +951,5 @@ def test_ambiguous_timeout_does_not_duplicate_requests_in_correction_and_transfe
         provenance=DataProvenance.DEMO_FIXTURE,
         recorded_at_iso=AT,
     )
-    assert counts["500"] == 2  # 1 per arm; zero duplicate retries!
+    assert counts["500"] == 1
     assert res_500["cases"][0]["simpleRetry"]["deliveryUncertain"] is True

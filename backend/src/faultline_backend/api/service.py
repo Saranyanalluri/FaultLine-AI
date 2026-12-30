@@ -1,4 +1,4 @@
-"""Full-contract local FastAPI service for FaultLine AI (P1–P10).
+"""Full-contract local FastAPI service for FaultLine AI (P1â€“P10).
 
 Isolated inside ``faultline_backend.api`` so top-level ``faultline_backend/*.py``
 stays byte-identical to checkpoint ``8d044b7`` and preserves P6 manifest hashes.
@@ -13,9 +13,9 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import StrictBool
 from starlette.middleware.base import BaseHTTPMiddleware
 
@@ -29,7 +29,8 @@ from ..correction import (
     export_correction_run,
     run_correction_evaluation,
 )
-from ..dataset import GenerationConfig, generate_dataset
+from ..dataset import GenerationConfig, default_mutation_configs, generate_dataset
+from ..dispatch import DispatchBlocked, DispatchCancelled, DispatchSession, InferenceDispatcher, retryable
 from ..evaluation import EvaluationOutcome, evaluate_case
 from ..evidence import EvidenceStore, RawEvidenceRecord
 from ..fairness import (
@@ -39,8 +40,9 @@ from ..fairness import (
     run_fairness_audit,
     validate_fairness_admission_budget,
 )
-from ..lockbox import DataPartition, LockboxIsolationError, SyntheticCaseRecord
+from ..lockbox import DataPartition, LockboxIsolationError, SyntheticCaseRecord, formal_fact_key
 from ..minimizer import MinimizerConfig, Predicate, Strategy, Variant, minimize
+from ..mutations import MutationCategory
 from ..ollama_adapter import OllamaModelInfo, OllamaProviderAdapter
 from ..oracle import (
     OracleValidationError,
@@ -51,7 +53,7 @@ from ..oracle import (
     z3_available,
     z3_version,
 )
-from ..policy import POLICY_SCHEMA_VERSION, FaultLineModel, PolicyDocument
+from ..policy import ApplicantCase, POLICY_SCHEMA_VERSION, FaultLineModel, PolicyDocument
 from ..prompts import PromptDistractor
 from ..redaction import sanitize_payload
 from ..templates import BASIC_SCHOLARSHIP_REFERENCE_CASES, BUNDLED_POLICY_TEMPLATES
@@ -162,35 +164,43 @@ def _export_envelope(
     )
 
 
-def _default_base_cases_for_policy(policy: PolicyDocument, *, min_count: int = 2):
-    target = max(2, min_count)
-    if policy.policy_id == "scholarship-basic-v1" and target <= len(BASIC_SCHOLARSHIP_REFERENCE_CASES):
-        return list(BASIC_SCHOLARSHIP_REFERENCE_CASES[:target])
+def _fairness_reference_cases(policy: PolicyDocument, count: int) -> list[ApplicantCase]:
+    if policy.policy_id == "scholarship-basic-v1" and count <= len(BASIC_SCHOLARSHIP_REFERENCE_CASES):
+        # Preserve the seeded selection from the existing minimum two-case pool.
+        return list(BASIC_SCHOLARSHIP_REFERENCE_CASES[:max(2, count)])
+    return []
+
+
+def _generate_fairness_bases(
+    policy: PolicyDocument, *, count: int, solver_budget: int, solver_timeout_ms: int,
+    query_runner: QueryRunner | None,
+) -> tuple[list[ApplicantCase], int]:
+    target = max(2, count)
     dataset = generate_dataset(
         policy,
         GenerationConfig(
             dataset_id=f"fairness-base-{policy.policy_id}-{target}",
             partition=DataPartition.DISCOVERY,
             generation_seed=7,
-            requested_case_count=max(4, target * 4),
-            solver_timeout_ms=5000,
+            requested_case_count=min(max(4, target * 4), solver_budget),
+            # A generated item can invoke the oracle once. The paired mutation is
+            # the only operation that can append a second item past the limit.
+            mutations=[
+                config for config in default_mutation_configs()
+                if config.category_id is not MutationCategory.DEMOGRAPHIC_COUNTERFACTUALS
+            ],
+            solver_timeout_ms=solver_timeout_ms,
         ),
+        query_runner=query_runner,
     )
-    from ..lockbox import formal_fact_key
-
-    unique = []
-    seen: set[str] = set()
-    for c in dataset.verified_cases:
-        if c.applicant_case is None:
-            continue
-        fk = formal_fact_key(c.applicant_case)
-        if fk in seen:
-            continue
-        seen.add(fk)
-        unique.append(c.applicant_case)
-        if len(unique) >= target:
+    used = sum(case.oracle_status is not None for case in dataset.generated_cases)
+    unique: dict[str, ApplicantCase] = {}
+    for record in dataset.verified_cases:
+        if record.applicant_case is not None:
+            unique.setdefault(formal_fact_key(record.applicant_case), record.applicant_case)
+        if len(unique) == target:
             break
-    return unique
+    return list(unique.values()), used
 
 
 def _register_routes(
@@ -203,6 +213,7 @@ def _register_routes(
     inference_model: OllamaModelInfo | None = None,
     mock_transport: httpx.MockTransport | None = None,
     is_mock_inference: bool = False,
+    inference_dispatcher: InferenceDispatcher | None = None,
 ) -> None:
     secret_values = settings.secret_values()
     cancel_events: dict[str, threading.Event] = {}
@@ -218,8 +229,21 @@ def _register_routes(
                     "Live inference requires explicit authorization and configuration."
                 ),
             )
+        if not is_mock_inference and (inference_dispatcher is None or not inference_dispatcher.has_approvals):
+            raise HTTPException(status_code=403, detail="An operator-approved inference manifest is required.")
         prov = DataProvenance.DEMO_FIXTURE if is_mock_inference else DataProvenance.BACKEND_VERIFIED
         return inference_adapter, inference_model, prov
+
+    def _bind_dispatch(request, manifest_sha, *, operation, adapter, model, run_id, max_attempts, max_retries):
+        if is_mock_inference:
+            return DispatchSession(adapter, run_id=run_id)
+        try:
+            return inference_dispatcher.open(
+                manifest_sha, operation=operation, request=request.model_dump(mode="json", by_alias=True),
+                adapter=adapter, model=model, max_attempts=max_attempts, max_retries=max_retries,
+            )
+        except DispatchBlocked as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     def _require_matching_model(requested_model_id: str | None, active: OllamaModelInfo) -> None:
         if requested_model_id is not None and requested_model_id.strip():
@@ -236,13 +260,16 @@ def _register_routes(
         *,
         exp_id: str,
         cfg: dict[str, Any],
-        adapter: OllamaProviderAdapter,
+        adapter: DispatchSession,
         model: OllamaModelInfo,
         prov: DataProvenance,
     ) -> None:
         with control_lock:
             cancel_ev = cancel_events.setdefault(exp_id, threading.Event())
             pause_ev = pause_events.setdefault(exp_id, threading.Event())
+            adapter.control_lock = control_lock
+            adapter.cancelled = cancel_ev
+            adapter.paused = pause_ev
 
         policy = PolicyDocument.model_validate(cfg["policySnapshot"]["policy"])
         dataset_cfg = cfg["dataset"]
@@ -250,6 +277,7 @@ def _register_routes(
         requested_count = int(dataset_cfg["requestedCaseCount"])
         seed = int(dataset_cfg["generationSeed"])
         max_calls = int(budget_cfg["maxTargetModelCalls"])
+        max_retries = budget_cfg.get("maxRetries", 1)
         solver_timeout_ms = int(budget_cfg.get("solverTimeoutMs", settings.solver_timeout_ms))
 
         start_ts = utc_now_iso()
@@ -294,28 +322,10 @@ def _register_routes(
             unscored_count = 0
 
             for case in verified:
-                if cancel_ev.is_set() or store.get_experiment_state(exp_id) in {"CANCELLED", "CANCEL_REQUESTED"}:
-                    end_ts = utc_now_iso()
-                    if store.get_experiment_state(exp_id) != "CANCELLED":
-                        store.transition_experiment(
-                            exp_id, "CANCELLED", updated_at_iso=end_ts, ended_at_iso=end_ts
-                        )
-                    store.append_experiment_event(
-                        exp_id,
-                        {
-                            "eventId": f"evt-{uuid.uuid4().hex[:8]}",
-                            "timestampIso": end_ts,
-                            "severity": "warning",
-                            "eventType": "cancellation_requested",
-                            "message": "Experiment execution stopped cooperatively on cancellation request.",
-                            "caseId": case.case_id,
-                            "provenance": prov.value,
-                        },
-                    )
-                    return
-
                 while pause_ev.is_set() and not cancel_ev.is_set():
                     cancel_ev.wait(timeout=0.05)
+                if cancel_ev.is_set():
+                    return
 
                 if case.applicant_case is None or budget.remaining_target_calls <= 0:
                     store.append_experiment_event(
@@ -350,6 +360,7 @@ def _register_routes(
                     solver_query_runner=query_runner,
                     evidence_store=ev_store,
                     recorded_at_iso=utc_now_iso(),
+                    retry_eligible=lambda call: bool(max_retries and retryable(call) and not adapter.halted),
                 )
                 is_scored = ev.model_verdict is not None
                 is_failure = ev.evaluation_outcome in {
@@ -381,7 +392,7 @@ def _register_routes(
                             {
                                 "fieldId": f.field_id,
                                 "state": f.state.value,
-                                "valueSummary": " | ".join(a.value for a in f.assertions) or "—",
+                                "valueSummary": " | ".join(a.value for a in f.assertions) or "â€”",
                             }
                             for f in case.applicant_case.facts
                         ],
@@ -412,12 +423,19 @@ def _register_routes(
                     }
                 )
                 store.update_experiment_progress(exp_id, monitor=monitor, updated_at_iso=now_ts)
+                if adapter.halted:
+                    raise DispatchBlocked("Experiment halted after uncertain delivery, a model identity failure or a resource breach.")
+                if cancel_ev.is_set():
+                    return
 
             end_ts = utc_now_iso()
-            if store.get_experiment_state(exp_id) in {"RUNNING", "PAUSED", "PAUSE_REQUESTED"}:
-                store.transition_experiment(
-                    exp_id, "COMPLETED", updated_at_iso=end_ts, ended_at_iso=end_ts
-                )
+            with control_lock:
+                if cancel_ev.is_set():
+                    return
+                if store.get_experiment_state(exp_id) in {"RUNNING", "PAUSED", "PAUSE_REQUESTED"}:
+                    store.transition_experiment(
+                        exp_id, "COMPLETED", updated_at_iso=end_ts, ended_at_iso=end_ts
+                    )
             store.append_experiment_event(
                 exp_id,
                 {
@@ -433,7 +451,10 @@ def _register_routes(
                     "provenance": prov.value,
                 },
             )
+        except DispatchCancelled:
+            return
         except Exception as exc:
+            adapter.fail("experiment_execution_stopped")
             err_ts = utc_now_iso()
             try:
                 store.transition_experiment(
@@ -461,7 +482,8 @@ def _register_routes(
     @app.get("/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         z3_ok = z3_available()
-        ollama_ok = inference_adapter is not None and not is_mock_inference
+        ollama_ok = (inference_adapter is not None and not is_mock_inference
+                     and inference_dispatcher is not None and inference_dispatcher.has_approvals)
         return HealthResponse(
             status="ok" if (z3_ok and ollama_ok) else "degraded",
             z3_available=z3_ok,
@@ -534,6 +556,28 @@ def _register_routes(
     # Providers
     # ------------------------------------------------------------------
 
+    def _can_run_mock_minimization() -> bool:
+        return is_mock_inference and isinstance(mock_transport, httpx.MockTransport)
+
+    def _execution_capability(operation: Literal["minimization", "correction", "fairness"]) -> dict[str, Any]:
+        if inference_adapter is None or inference_model is None:
+            return {"mode": "unavailable", "reason": "No inference provider is attached."}
+        if operation == "minimization":
+            if not _can_run_mock_minimization():
+                return {"mode": "unavailable", "reason": "Live HTTP minimization is unavailable. Saved results remain accessible."}
+        elif not is_mock_inference:
+            if inference_dispatcher is not None and inference_dispatcher.has_approval_for(operation):
+                return {
+                    "mode": "approved_manifest",
+                    "reason": "Submit the SHA-256 of a matching operator-approved manifest.",
+                    "requestTimeoutMs": inference_adapter.default_inference_settings.request_timeout_seconds * 1000,
+                    "solverTimeoutMs": settings.solver_timeout_ms,
+                }
+            return {"mode": "unavailable", "reason": f"No operator-approved {operation} manifest is configured."}
+        if not isinstance(inference_adapter._transport, httpx.MockTransport):
+            return {"mode": "unavailable", "reason": "No controlled mock transport is attached."}
+        return {"mode": "mock", "reason": "Controlled mock inference. New results are illustrative."}
+
     @app.get("/providers")
     def list_providers() -> list[dict[str, Any]]:
         connected = inference_adapter is not None
@@ -544,6 +588,11 @@ def _register_routes(
                 "connected": connected,
                 "supportsSeed": True,
                 "supportsPauseResume": True,
+                "executionCapabilities": {
+                    "minimization": _execution_capability("minimization"),
+                    "correction": _execution_capability("correction"),
+                    "fairness": _execution_capability("fairness"),
+                },
                 "message": (
                     "Controlled mock provider active for offline verification."
                     if is_mock_inference
@@ -625,7 +674,10 @@ def _register_routes(
         }
 
     @app.post("/experiments", status_code=201)
-    def create_experiment(request: ExperimentCreateRequestBody) -> dict[str, Any]:
+    def create_experiment(
+        request: ExperimentCreateRequestBody,
+        x_faultline_manifest_sha256: str | None = Header(default=None),
+    ) -> dict[str, Any]:
         cfg = sanitize_payload(request.config, secret_values)
         issues, _ = validate_experiment_config_dict(cfg)
         errors = [item for item in issues if item["severity"] == "error"]
@@ -649,6 +701,15 @@ def _register_routes(
             )
 
         exp_id = f"exp-{uuid.uuid4().hex[:12]}"
+        if request.execute:
+            if not is_mock_inference and cfg != request.config:
+                raise HTTPException(status_code=422, detail="Executable configuration cannot contain redacted fields.")
+            adapter = _bind_dispatch(
+                request, x_faultline_manifest_sha256, operation="experiment", adapter=adapter,
+                model=model, run_id=exp_id, max_attempts=cfg["budget"]["maxTargetModelCalls"],
+                max_retries=cfg["budget"].get("maxRetries", 1),
+            )
+            exp_id = adapter.run_id
         ts = utc_now_iso()
         model_cfg = cfg["modelConfig"]
         dataset_cfg = cfg["dataset"]
@@ -753,13 +814,14 @@ def _register_routes(
             },
         )
         if request.execute:
-            _execute_experiment(
-                exp_id=exp_id,
-                cfg=cfg,
-                adapter=adapter,
-                model=model,
-                prov=prov_enum,
-            )
+            with adapter:
+                _execute_experiment(
+                    exp_id=exp_id,
+                    cfg=cfg,
+                    adapter=adapter,
+                    model=model,
+                    prov=prov_enum,
+                )
         final_state = store.get_experiment_state(exp_id)
         return {
             "experimentId": exp_id,
@@ -790,21 +852,21 @@ def _register_routes(
 
     def _lifecycle_action(experiment_id: str, target_state: str, message: str) -> dict[str, Any]:
         ts = utc_now_iso()
-        with control_lock:
-            if target_state == "CANCELLED":
-                cancel_events.setdefault(experiment_id, threading.Event()).set()
-                pause_events.setdefault(experiment_id, threading.Event()).clear()
-            elif target_state == "PAUSED":
-                pause_events.setdefault(experiment_id, threading.Event()).set()
-            elif target_state == "RUNNING":
-                pause_events.setdefault(experiment_id, threading.Event()).clear()
         try:
-            new_state = store.transition_experiment(
-                experiment_id,
-                target_state,
-                updated_at_iso=ts,
-                ended_at_iso=ts if target_state in {"CANCELLED", "COMPLETED", "FAILED"} else None,
-            )
+            with control_lock:
+                new_state = store.transition_experiment(
+                    experiment_id,
+                    target_state,
+                    updated_at_iso=ts,
+                    ended_at_iso=ts if target_state in {"CANCELLED", "COMPLETED", "FAILED"} else None,
+                )
+                if target_state == "CANCELLED":
+                    cancel_events.setdefault(experiment_id, threading.Event()).set()
+                    pause_events.setdefault(experiment_id, threading.Event()).clear()
+                elif target_state == "PAUSED":
+                    pause_events.setdefault(experiment_id, threading.Event()).set()
+                elif target_state == "RUNNING":
+                    pause_events.setdefault(experiment_id, threading.Event()).clear()
         except StoreNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except InvalidLifecycleTransitionError as exc:
@@ -926,16 +988,10 @@ def _register_routes(
 
     @app.post("/minimizer/runs")
     def start_minimizer_run(request: MinimizerRunRequestBody) -> dict[str, Any]:
+        if not _can_run_mock_minimization():
+            raise HTTPException(status_code=503, detail=_execution_capability("minimization")["reason"])
         _adapter, model, _prov = _require_adapter()
         _require_matching_model(request.model_id, model)
-        if mock_transport is None:
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    "Offline minimization requires an attached httpx.MockTransport; "
-                    "live HTTP minimization is reserved for separate operator validation."
-                ),
-            )
         try:
             source_bundle = store.get_failure_source(request.source_case_id)
         except StoreNotFoundError as exc:
@@ -1002,7 +1058,10 @@ def _register_routes(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/correction/runs")
-    def start_correction_run(request: CorrectionRunRequestBody) -> dict[str, Any]:
+    def start_correction_run(
+        request: CorrectionRunRequestBody,
+        x_faultline_manifest_sha256: str | None = Header(default=None),
+    ) -> dict[str, Any]:
         adapter, model, prov = _require_adapter()
         _require_matching_model(request.model_id, model)
         try:
@@ -1023,10 +1082,16 @@ def _register_routes(
         disclosure = assess_guidance_disclosure(
             request.rule_text, source_case_id=request.source_case_id
         )
-        run_id = f"corr-{uuid.uuid4().hex[:8]}"
+        adapter = _bind_dispatch(
+            request, x_faultline_manifest_sha256, operation="correction", adapter=adapter, model=model,
+            run_id=f"corr-{uuid.uuid4().hex[:8]}", max_attempts=request.max_target_model_calls,
+            max_retries=request.max_retries,
+        )
+        run_id = adapter.run_id
         ts = utc_now_iso()
         artifact = GuidanceArtifact(
-            guidance_id=f"guid-{uuid.uuid4().hex[:8]}",
+            # This ID is rendered into the scored prompt and must replay from the manifest run ID.
+            guidance_id=f"{run_id}-guidance",
             title=request.guidance_title,
             target_category_id=request.target_category_id,
             rule_text=request.rule_text,
@@ -1042,23 +1107,24 @@ def _register_routes(
             generation_method="manual",
         )
         try:
-            run = run_correction_evaluation(
-                run_id=run_id,
-                experiment_id=f"api-{run_id}",
-                title=request.guidance_title,
-                policy=policy,
-                discovery_cases=[(record, raw_evidence)],
-                guidance=artifact,
-                adapter=adapter,
-                model=model,
-                max_target_model_calls=request.max_target_model_calls,
-                max_solver_calls=request.max_solver_calls,
-                max_retries=request.max_retries,
-                solver_timeout_ms=settings.solver_timeout_ms,
-                distractors_by_case_id={record.applicant_case.case_id: distractors},
-                provenance=prov,
-                recorded_at_iso=ts,
-            )
+            with adapter:
+                run = run_correction_evaluation(
+                    run_id=run_id,
+                    experiment_id=f"api-{run_id}",
+                    title=request.guidance_title,
+                    policy=policy,
+                    discovery_cases=[(record, raw_evidence)],
+                    guidance=artifact,
+                    adapter=adapter,
+                    model=model,
+                    max_target_model_calls=request.max_target_model_calls,
+                    max_solver_calls=request.max_solver_calls,
+                    max_retries=request.max_retries,
+                    solver_timeout_ms=settings.solver_timeout_ms,
+                    distractors_by_case_id={record.applicant_case.case_id: distractors},
+                    provenance=prov,
+                    recorded_at_iso=ts,
+                )
         except LockboxIsolationError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
@@ -1095,11 +1161,13 @@ def _register_routes(
         return export_transfer_run(run, exported_at_iso=utc_now_iso(), secret_values=secret_values)
 
     @app.post("/transfer/runs/{run_id}/leakage-check")
-    def check_transfer_leakage(run_id: str) -> list[dict[str, Any]]:
+    def check_transfer_leakage(run_id: str, response: Response) -> list[dict[str, Any]]:
         try:
             run = store.get_transfer_run(run_id)
         except StoreNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        response.headers["X-FaultLine-Leakage-Mode"] = "stored"
+        response.headers["Cache-Control"] = "no-store"
         return list(run.get("leakageChecks", []))
 
     # ------------------------------------------------------------------
@@ -1118,7 +1186,10 @@ def _register_routes(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/fairness/audits")
-    def start_fairness_audit(request: FairnessAuditRequestBody) -> dict[str, Any]:
+    def start_fairness_audit(
+        request: FairnessAuditRequestBody,
+        x_faultline_manifest_sha256: str | None = Header(default=None),
+    ) -> dict[str, Any]:
         adapter, model, prov = _require_adapter()
         _require_matching_model(request.model_id, model)
         policy = next(
@@ -1131,44 +1202,61 @@ def _register_routes(
                 detail=f'Policy suite "{request.policy_suite_id}" was not found.',
             )
         required_pairs = len(request.attributes) * request.pairs_per_attribute
+        base_cases = _fairness_reference_cases(policy, required_pairs)
         try:
             validate_fairness_admission_budget(
                 required_pairs,
                 max_target_model_calls=request.max_target_model_calls,
                 max_solver_calls=request.max_solver_calls,
                 max_retries=request.max_retries,
+                base_generation_solver_calls=0 if base_cases else required_pairs,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-        base_cases = _default_base_cases_for_policy(policy, min_count=required_pairs)
+        generation_budget = request.max_solver_calls - 2 * required_pairs
+        base_solver_calls = 0
+        if not base_cases:
+            base_cases, base_solver_calls = _generate_fairness_bases(
+                policy, count=required_pairs, solver_budget=generation_budget,
+                solver_timeout_ms=settings.solver_timeout_ms, query_runner=query_runner,
+            )
         if len(base_cases) < required_pairs:
             raise HTTPException(
                 status_code=422,
                 detail=(
                     f'Only {len(base_cases)} distinct verified base case(s) available for '
                     f'policy "{policy.policy_id}"; requested {required_pairs} disjoint pairs '
-                    f'({len(request.attributes)} contrast(s) x {request.pairs_per_attribute}).'
+                    f'({len(request.attributes)} contrast(s) x {request.pairs_per_attribute}). '
+                    f'Base generation used {base_solver_calls} of {generation_budget} solver invocations.'
                 ),
             )
-        audit_id = f"fair-{uuid.uuid4().hex[:8]}"
-        audit = run_fairness_audit(
-            audit_id=audit_id,
-            title=f"Fairness Audit ({policy.title})",
-            policy=policy,
-            base_cases=base_cases,
-            attributes=[PerturbedAttributeId(a) for a in request.attributes],
-            pairs_per_attribute=request.pairs_per_attribute,
-            adapter=adapter,
-            model=model,
-            max_target_model_calls=request.max_target_model_calls,
-            max_solver_calls=request.max_solver_calls,
+        adapter = _bind_dispatch(
+            request, x_faultline_manifest_sha256, operation="fairness", adapter=adapter, model=model,
+            run_id=f"fair-{uuid.uuid4().hex[:8]}", max_attempts=request.max_target_model_calls,
             max_retries=request.max_retries,
-            enforce_admission_budget=True,
-            solver_timeout_ms=settings.solver_timeout_ms,
-            provenance=prov,
-            recorded_at_iso=utc_now_iso(),
         )
+        audit_id = adapter.run_id
+        with adapter:
+            audit = run_fairness_audit(
+                audit_id=audit_id,
+                title=f"Fairness Audit ({policy.title})",
+                policy=policy,
+                base_cases=base_cases,
+                attributes=[PerturbedAttributeId(a) for a in request.attributes],
+                pairs_per_attribute=request.pairs_per_attribute,
+                adapter=adapter,
+                model=model,
+                max_target_model_calls=request.max_target_model_calls,
+                max_solver_calls=request.max_solver_calls,
+                base_generation_solver_calls=base_solver_calls,
+                max_retries=request.max_retries,
+                enforce_admission_budget=True,
+                solver_timeout_ms=settings.solver_timeout_ms,
+                solver_query_runner=query_runner,
+                provenance=prov,
+                recorded_at_iso=utc_now_iso(),
+            )
         store.save_fairness_audit(audit)
         return audit
 
@@ -1219,6 +1307,7 @@ def create_app(
     inference_model: OllamaModelInfo | None = None,
     mock_transport: httpx.MockTransport | None = None,
     is_mock_inference: bool = False,
+    inference_dispatcher: InferenceDispatcher | None = None,
 ) -> FastAPI:
     """Create the local FastAPI service with restrictive CORS and secret hygiene."""
 
@@ -1229,7 +1318,7 @@ def create_app(
         else FaultLineStore(secret_values=resolved.secret_values())
     )
     app = FastAPI(
-        title="FaultLine AI Backend (P1–P10)",
+        title="FaultLine AI Backend (P1â€“P10)",
         version=SERVICE_VERSION,
         description=(
             "Local FastAPI service providing policy validation, the Z3 formal oracle, "
@@ -1250,7 +1339,12 @@ def create_app(
         inference_model=inference_model,
         mock_transport=mock_transport,
         is_mock_inference=is_mock_inference,
+        inference_dispatcher=inference_dispatcher,
     )
+
+    @app.exception_handler(DispatchBlocked)
+    async def dispatch_blocked(_request, exc):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
 
     app.add_middleware(
         ResponseHygieneMiddleware,
@@ -1261,8 +1355,8 @@ def create_app(
         allow_origins=list(resolved.cors_origins),
         allow_credentials=False,
         allow_methods=["GET", "POST"],
-        allow_headers=["Accept", "Content-Type"],
-        expose_headers=["x-request-id"],
+        allow_headers=["Accept", "Content-Type", "X-FaultLine-Manifest-Sha256"],
+        expose_headers=["x-request-id", "X-FaultLine-Leakage-Mode"],
     )
     return app
 

@@ -116,6 +116,12 @@ export interface FairnessAuditRunRecord {
   modelId: string;
   policySuiteTitle: string;
   pairs: readonly CounterfactualPairRecord[];
+  solverAccounting?: {
+    maxSolverCalls: number;
+    baseGenerationSolverCalls: number;
+    pairProofSolverCalls: number;
+    totalSolverCalls: number;
+  };
   provenance: DataProvenance;
   status: 'illustrative_only' | 'unavailable' | 'completed';
   createdAtIso: string | null;
@@ -127,6 +133,7 @@ export interface FairnessAuditDraftConfig {
   modelId: string;
   attributes: readonly PerturbedAttributeId[];
   pairsPerAttribute: number;
+  maxRetries?: number;
   maxTargetModelCalls: number;
   maxSolverCalls: number;
 }

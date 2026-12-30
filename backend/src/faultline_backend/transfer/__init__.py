@@ -29,6 +29,7 @@ from ..correction import (
     assess_guidance_disclosure,
     build_corrective_prompt,
 )
+from ..dispatch import require_inference_session
 from ..lockbox import (
     DataPartition,
     HeldOutLockbox,
@@ -117,14 +118,9 @@ def run_leakage_checks(
     held_out_ids = {r.applicant_case.case_id for r in held_out_records}
     exact_overlap = sorted(discovery_ids & held_out_ids)
 
-    discovery_fact_keys = {
-        (r.applicant_case.policy_id, formal_fact_key(r.applicant_case))
-        for r in discovery_records
-    }
-    held_out_fact_keys = {
-        (r.applicant_case.policy_id, formal_fact_key(r.applicant_case))
-        for r in held_out_records
-    }
+    # Applicant facts can recur under a new policy identifier or archetype.
+    discovery_fact_keys = {formal_fact_key(record.applicant_case) for record in discovery_records}
+    held_out_fact_keys = {formal_fact_key(record.applicant_case) for record in held_out_records}
     fact_overlap_count = len(discovery_fact_keys & held_out_fact_keys)
 
     source_overlap = sorted(set(guidance.source_case_ids) & held_out_ids)
@@ -288,6 +284,7 @@ def run_transfer_evaluation(
             f"Held-out transfer blocked due to failed leakage check(s): {reasons}"
         )
 
+    adapter = require_inference_session(adapter, "transfer")
     settings = inference_settings or adapter.default_inference_settings
     baseline_budget = AttemptBudget(
         max_target_model_calls=max_target_model_calls,
@@ -447,6 +444,8 @@ def run_transfer_evaluation(
         notes.append(
             f"Negative transfer detected on {regressed_by_guidance} held-out case(s); deltas are reported verbatim without clamping."
         )
+    if adapter.halted:
+        notes.append("Dispatch halted. Remaining arms were left unscored.")
     if provenance is DataProvenance.DEMO_FIXTURE:
         notes.append("Mocked inference provider — results are illustrative, not live model measurements.")
 
@@ -480,7 +479,8 @@ def run_transfer_evaluation(
         "leakageChecks": leakage_checks,
         "statisticalEvidence": stats.model_dump(by_alias=True, mode="json"),
         "provenance": provenance.value,
-        "status": "illustrative_only" if provenance is DataProvenance.DEMO_FIXTURE else "completed",
+        "status": ("illustrative_only" if provenance is DataProvenance.DEMO_FIXTURE else
+                   "unavailable" if adapter.halted else "completed"),
         "notes": notes,
         "createdAtIso": timestamp,
     }

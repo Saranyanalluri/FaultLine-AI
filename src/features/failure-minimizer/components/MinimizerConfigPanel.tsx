@@ -1,4 +1,4 @@
-import { AlertTriangle, Play } from 'lucide-react';
+import { Play } from 'lucide-react';
 import {
   Button,
   Card,
@@ -22,7 +22,7 @@ export interface MinimizerConfigPanelProps {
   config: MinimizerDraftConfig;
   availableCaseIds: readonly string[];
   workspaceMode: WorkspaceMode;
-  providerConnected?: boolean;
+  executionReady?: boolean;
   submitting?: boolean;
   submitError?: string | null;
   onChange: (next: MinimizerDraftConfig) => void;
@@ -33,7 +33,7 @@ export function MinimizerConfigPanel({
   config,
   availableCaseIds,
   workspaceMode,
-  providerConnected = false,
+  executionReady = false,
   submitting = false,
   submitError = null,
   onChange,
@@ -42,7 +42,7 @@ export function MinimizerConfigPanel({
   const validation = validateMinimizerDraftConfig(config);
   const canExecute =
     workspaceMode === WorkspaceMode.LIVE_BACKEND &&
-    providerConnected &&
+    executionReady &&
     validation.valid &&
     !submitting &&
     Boolean(onSubmit);
@@ -165,14 +165,6 @@ export function MinimizerConfigPanel({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#252C38] pt-3">
-        <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-[#FBBF24]" aria-hidden="true" />
-          <span>
-            {canExecute
-              ? 'Backend connected. Live minimization submission requires POST /minimizer/runs.'
-              : 'Execution disabled: connect the Python delta-debugging & Z3 backend to run minimization.'}
-          </span>
-        </div>
         <Button
           variant="primary"
           size="sm"
@@ -181,7 +173,7 @@ export function MinimizerConfigPanel({
           title={
             canExecute
               ? 'Submit minimization run'
-              : 'Requires connected Python / FastAPI / Z3 backend and inference provider'
+              : undefined
           }
           leadingIcon={<Play className="h-3.5 w-3.5" aria-hidden="true" />}
         >

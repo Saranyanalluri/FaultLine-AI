@@ -25,7 +25,7 @@ import {
   FairnessAuditRunRecord,
   FairnessExportEnvelope,
   FormalVerificationEvidence,
-  LeakageCheckItem,
+  StoredLeakageChecks,
   MinimizerDraftConfig,
   MinimizerExportEnvelope,
   OracleVerifyRequest,
@@ -68,7 +68,7 @@ import {
   validateFairnessAuditRunRecord,
   validateFairnessExportEnvelope,
   validateFormalVerificationEvidence,
-  validateLeakageCheckList,
+  validateStoredLeakageChecks,
   validateMinimizerExportEnvelope,
   validateOracleVerifyResponse,
   validatePolicyDocument,
@@ -94,6 +94,7 @@ export interface ApiClientConfig {
 export interface ApiRequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  manifestSha256?: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -574,6 +575,9 @@ export class FaultLineApiClient {
       validateCorrectionRunRecord,
       {
         method: 'POST',
+        headers: options?.manifestSha256
+          ? { 'X-FaultLine-Manifest-Sha256': options.manifestSha256 }
+          : undefined,
         body: JSON.stringify(config),
       },
       options,
@@ -630,10 +634,10 @@ export class FaultLineApiClient {
   public async checkTransferLeakage(
     runId: string,
     options?: ApiRequestOptions,
-  ): Promise<ApiResult<LeakageCheckItem[]>> {
+  ): Promise<ApiResult<StoredLeakageChecks>> {
     return this.request(
       `/transfer/runs/${encodeURIComponent(runId)}/leakage-check`,
-      validateLeakageCheckList,
+      validateStoredLeakageChecks,
       { method: 'POST' },
       options,
     );
@@ -669,6 +673,9 @@ export class FaultLineApiClient {
       validateFairnessAuditRunRecord,
       {
         method: 'POST',
+        headers: options?.manifestSha256
+          ? { 'X-FaultLine-Manifest-Sha256': options.manifestSha256 }
+          : undefined,
         body: JSON.stringify(config),
       },
       options,
@@ -864,7 +871,7 @@ export class FaultLineApiClient {
         };
       }
 
-      const validated = validator(payload);
+      const validated = validator(payload, response.headers);
       if (!validated.ok) {
         return {
           ok: false,

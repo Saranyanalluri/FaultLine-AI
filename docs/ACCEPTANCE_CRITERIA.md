@@ -1,6 +1,6 @@
 # FaultLine AI — Acceptance Criteria
 
-This document maps backend phases P0–P7 to acceptance checks. Each check references requirements from `REQUIREMENTS.md`. A requirement is first checked in the phase assigned to it. The `All` reference is used only for gate-level checks in P0.
+This document maps backend phases P0 through P11 to acceptance checks. Each check references requirements from `REQUIREMENTS.md`. The `All` reference applies to the P0 gate-level checks.
 
 | Phase | Check ID | Requirements | Acceptance criterion |
 | --- | --- | --- | --- |
@@ -32,7 +32,7 @@ This document maps backend phases P0–P7 to acceptance checks. Each check refer
 | P7 | P7.3 | R04 R14 R17 | Record candidate decisions, counts and exact-value diffs. Export a credential-safe envelope with illustrative provenance for mock runs. Update the phase records. |
 | P8 | P8.1 | R02 R07 R18 | Bind archived correction evidence strictly to exact case ID, policy hash, prompt hash, oracle verdict, model identity, and allowed provenance. Preserve frozen baseline prompt `backend-scored-v1.0`. |
 | P8 | P8.2 | R02 R13 R18 | Require frozen guidance SHA-256 verification and fail closed (before any solver or model call) whenever any critical leakage check fails or discovery/held-out splits overlap. |
-| P9 | P9.1 | R06 R08 R19 | Reject duplicate/missing/blank fields in either fairness profile, assert rendered paired prompts differ strictly in the approved attribute line, and enforce solver and target-model budgets across generation and evaluation. |
+| P9 | P9.1 | R06 R08 R19 | Reject duplicate/missing/blank fields in either fairness profile, assert rendered paired prompts differ strictly in the approved attribute line, and enforce solver and target-model budgets across generation and evaluation. Verify controlled contrasts for synthetic names, explicit gender labels, writing style, grammar and information order. |
 | P9 | P9.2 | R12 R19 | Suppress pooled McNemar p-values when base cases repeat or multiple attributes are pooled; apply Holm–Bonferroni correction to eligible per-attribute tests; preserve Wilson CI and zero-denominator null semantics. |
 | P10 | P10.1 | R03 R04 R08 R20 | Isolate P10 FastAPI code inside `faultline_backend.api` so top-level `*.py` SHA-256 hashes match P6 checkpoint `8d044b7` byte-for-byte. Reject empty/invalid experiment configs (`422`), missing correction sources (`404`), and mismatched model IDs (`422`). |
 | P10 | P10.2 | R03 R04 R20 | Execute requested experiments sequentially with cooperative cancellation, execute requested minimization/correction/fairness operations instead of returning cached/empty stubs, and report honest `503` when no inference adapter is attached. |
@@ -104,3 +104,11 @@ The frontend F0–F12 acceptance evidence is recorded in `STATE.md`, `DEVELOPMEN
 ## Unverified Checks
 
 Playwright Chromium browser QA completed 15/15 tests with 36 screenshots. Interactive screen-reader walkthrough, Firefox/WebKit and physical-device tests, high-contrast/zoom checks, and human review of screenshots remain unverified. See `HANDOVER.md` for the full list.
+
+## Independent integration acceptance status
+
+The [final independent integration audit](INTEGRATION_FINAL_AUDIT.md) maps each P7 through P11 criterion to its result. The 51 established independent checks passed. Additional probes found blockers in P8, P10 and P11, and P9 still lacks required contrasts and approved inferential criteria.
+
+P9.2 retains the multiplicity requirement for a future authorized inferential design. The [experiment protocol](EXPERIMENT_PROTOCOL.md#6-populations-and-analyses) requires inferential outputs to remain unavailable pending approval. Descriptive grouping, null denominators and Wilson utility checks do not complete the inferential gate.
+
+The project owner conditionally approved the [P9 descriptive-only scope](P9_DESCRIPTIVE_SCOPE_APPROVAL.md). The scoped technical gates use synthetic names, explicit gender labels and descriptive reporting. The organizer requirements check remains open. R19, P9.1 and P9.2 remain in force.

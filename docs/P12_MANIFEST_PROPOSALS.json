@@ -1,0 +1,110 @@
+{
+  "proposalVersion": 1,
+  "approvalStatus": "proposal_only",
+  "executionAuthorized": false,
+  "organizerScopeVerified": false,
+  "checkpointCommit": null,
+  "cohortDigestByPhase": {
+    "A": null,
+    "B": null,
+    "C": null
+  },
+  "splitProofDigest": null,
+  "analysisPlanDigest": null,
+  "orderedWirePromptDigestsByPhase": {
+    "A": null,
+    "B": null,
+    "C": null
+  },
+  "dispatcherDigestByPhase": {
+    "A": null,
+    "B": null,
+    "C": null
+  },
+  "companionDigestByPhase": {
+    "A": null,
+    "B": null,
+    "C": null
+  },
+  "authorizedWallClockCutoffSeconds": null,
+  "model": {
+    "endpoint": "http://127.0.0.1:11434",
+    "tag": "llama3.2:3b",
+    "digest": "a80c4f17acd55265feec403c7aef86be0c25983ab279d83f3bcd3abbcb5b8b72",
+    "temperature": 0,
+    "seed": 0,
+    "topP": null,
+    "numCtx": 4096,
+    "numPredictOverride": null,
+    "jsonFormat": true,
+    "keepAlive": "5m",
+    "requestTimeoutSeconds": 180,
+    "connectTimeoutSeconds": 5,
+    "concurrency": 1
+  },
+  "solver": {
+    "python": "3.11.9",
+    "package": "z3-solver==5.5.0.0",
+    "timeoutMsPerCheck": 1000,
+    "maxChecksPerInvocation": 2,
+    "maxPreparationInvocationsByPhase": {
+      "A": 0,
+      "B": 160,
+      "C": 64
+    },
+    "maxExecutionInvocationsByPhase": {
+      "A": 48,
+      "B": 40,
+      "C": 32
+    },
+    "maxExecutionChecks": 240,
+    "maxPreparationChecks": 448
+  },
+  "resources": {
+    "maxUsedBytes": 12000000000,
+    "minAvailableBytes": 3000000000,
+    "preflightSamples": 11,
+    "sampleIntervalSeconds": 0.5
+  },
+  "budgets": {
+    "retryCapPerPrompt": 1,
+    "auxiliaryModelAttempts": 0,
+    "nominalModelCalls": 160,
+    "maxPhysicalAttempts": 320
+  },
+  "phases": [
+    {
+      "id": "A",
+      "seed": 42,
+      "pairedUnits": 24,
+      "nominalModelCalls": 48,
+      "maxPhysicalAttempts": 96,
+      "maxAttemptsPerArm": 48,
+      "solverArchiveInvocations": 24,
+      "solverTrialInvocations": 24
+    },
+    {
+      "id": "B",
+      "seed": 271828,
+      "pairedUnits": 40,
+      "casesPerOracleVerdict": 10,
+      "nominalModelCalls": 80,
+      "maxPhysicalAttempts": 160,
+      "maxAttemptsPerArm": 80
+    },
+    {
+      "id": "C",
+      "seed": 314159,
+      "pairedUnits": 16,
+      "pairsPerContrast": 8,
+      "pairsPerContrastAndVerdict": 2,
+      "contrasts": [
+        "synthetic_name",
+        "explicit_gender_label"
+      ],
+      "nominalModelCalls": 32,
+      "maxPhysicalAttempts": 64,
+      "maxAttemptsPerArm": 32
+    }
+  ]
+}

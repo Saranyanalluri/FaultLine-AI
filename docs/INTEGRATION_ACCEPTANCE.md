@@ -2,6 +2,8 @@
 
 This checklist follows the audit of collaborator commit `56e84e068f48fc5440905b621b0754d555766e1b`. The audit rated P7 PARTIAL, P8 FAIL, P9 FAIL, P10 PARTIAL and P11 PARTIAL. The labels below use the collaborator's phase names. Reconcile those names with the roadmap and extend the formal acceptance matrix before signing off. P12 requires separate approval.
 
+The [final independent audit](INTEGRATION_FINAL_AUDIT.md) records the current verdicts and reproduced boundary failures.
+
 ## Checkpoint and historical replay
 
 - [ ] Preserve the local P7 live implementation and approved results alongside the collaborator's P7 diagnostics. Resolve the three recorded conflicts in `backend/src/faultline_backend/minimizer/__init__.py`, `DEVELOPMENT_LOG.md` and `docs/STATE.md`. Confirm the live driver, live plan, evidence report and their tests are carried forward. The committed branch was a fast-forward of committed main; this conflict list refers to the local in-progress edits.

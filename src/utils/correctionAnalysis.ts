@@ -122,8 +122,8 @@ export function validateCorrectionDraftConfig(
   if (config.ruleText.trim().length < 15) {
     errors.push('Corrective guidance rule text must be at least 15 characters.');
   }
-  if (!Number.isInteger(config.maxRetries) || config.maxRetries < 0 || config.maxRetries > 5) {
-    errors.push('Maximum retries must be an integer between 0 and 5.');
+  if (!Number.isInteger(config.maxRetries) || config.maxRetries < 0 || config.maxRetries > 1) {
+    errors.push('Maximum retries must be an integer between 0 and 1.');
   }
   if (
     !Number.isInteger(config.maxTargetModelCalls) ||

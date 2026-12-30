@@ -10,8 +10,10 @@ import {
   Select,
   StatusBadge,
 } from '../../components/ui';
-import { createApiClient, loadCorrectionRuns } from '../../services';
+import { loadCorrectionRuns } from '../../services';
 import { useAppState } from '../../state';
+import { InferenceSubmissionNotice } from '../shared/inference/InferenceSubmissionNotice';
+import { useInferenceSubmission } from '../shared/inference/useInferenceSubmission';
 import {
   DataProvenance,
   WorkspaceMode,
@@ -51,26 +53,12 @@ export function CorrectionLabPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [draft, setDraft] = useState<CorrectionDraftConfig>(DEFAULT_DRAFT);
-  const [providerConnected, setProviderConnected] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const inference = useInferenceSubmission('correction', workspaceMode, preferences.apiBaseUrlDraft);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setMessage(null);
-    setSubmitError(null);
-
-    if (workspaceMode === WorkspaceMode.LIVE_BACKEND) {
-      const client = createApiClient(preferences.apiBaseUrlDraft);
-      void client.listProviders().then((pRes) => {
-        if (cancelled) return;
-        setProviderConnected(pRes.ok && pRes.data.some((p) => p.connected));
-      });
-    } else {
-      setProviderConnected(false);
-    }
-
     void loadCorrectionRuns({
       workspaceMode,
       apiBaseUrl: preferences.apiBaseUrlDraft,
@@ -117,25 +105,18 @@ export function CorrectionLabPage() {
     [activeRun],
   );
 
-  const handleSubmitCorrection = async () => {
-    if (workspaceMode !== WorkspaceMode.LIVE_BACKEND || !providerConnected) return;
-    setSubmitting(true);
-    setSubmitError(null);
-    try {
-      const client = createApiClient(preferences.apiBaseUrlDraft);
-      const res = await client.startCorrectionRun(draft);
-      if (!res.ok) {
-        setSubmitError(res.error.message);
-        return;
-      }
-      setRuns((prev) => [res.data, ...prev.filter((r) => r.runId !== res.data.runId)]);
-      setSelectedRunId(res.data.runId);
-      setSelectedCaseId(res.data.cases[0]?.caseId ?? '');
-      setProvenance(res.provenance);
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const handleSubmitCorrection = () => inference.submit(
+    draft,
+    (client, options) => client.startCorrectionRun(draft, options),
+    (record) => {
+      setRuns((prev) => [record, ...prev.filter((r) => r.runId !== record.runId)]);
+      setSelectedRunId(record.runId);
+      setSelectedCaseId(record.cases[0]?.caseId ?? '');
+      setProvenance(record.provenance);
+    },
+  );
+
+  const displayProvenance = activeRun?.provenance ?? provenance;
 
   return (
     <div className="space-y-6">
@@ -146,16 +127,18 @@ export function CorrectionLabPage() {
         metadata={
           <StatusBadge
             tone={
-              provenance === DataProvenance.DEMO_FIXTURE
+              displayProvenance === DataProvenance.DEMO_FIXTURE
                 ? 'uncertainty'
-                : provenance === DataProvenance.BACKEND_VERIFIED
+                : displayProvenance === DataProvenance.BACKEND_VERIFIED
                   ? 'verified'
                   : 'neutral'
             }
             label={
-              provenance === DataProvenance.DEMO_FIXTURE
-                ? 'DEMO_FIXTURE — not executed'
-                : provenance === DataProvenance.BACKEND_VERIFIED
+              displayProvenance === DataProvenance.DEMO_FIXTURE
+                ? workspaceMode === WorkspaceMode.LIVE_BACKEND
+                  ? 'Controlled mock result (DEMO_FIXTURE)'
+                  : 'DEMO_FIXTURE — not executed'
+                : displayProvenance === DataProvenance.BACKEND_VERIFIED
                   ? 'Backend verified'
                   : 'Correction service disconnected'
             }
@@ -226,13 +209,14 @@ export function CorrectionLabPage() {
         </span>
       </div>
 
+      <InferenceSubmissionNotice {...inference} />
       <GuidanceComposerPanel
         config={draft}
         availableCaseIds={availableCaseIds}
         workspaceMode={workspaceMode}
-        providerConnected={providerConnected}
-        submitting={submitting}
-        submitError={submitError}
+        executionReady={inference.canSubmit}
+        submitting={inference.submitting}
+        submitError={inference.submitError}
         onChange={setDraft}
         onSubmit={() => void handleSubmitCorrection()}
       />

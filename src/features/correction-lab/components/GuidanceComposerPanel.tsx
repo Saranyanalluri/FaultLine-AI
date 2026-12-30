@@ -19,7 +19,7 @@ export interface GuidanceComposerPanelProps {
   config: CorrectionDraftConfig;
   availableCaseIds: readonly string[];
   workspaceMode: WorkspaceMode;
-  providerConnected?: boolean;
+  executionReady?: boolean;
   submitting?: boolean;
   submitError?: string | null;
   onChange: (next: CorrectionDraftConfig) => void;
@@ -34,7 +34,7 @@ export function GuidanceComposerPanel({
   config,
   availableCaseIds,
   workspaceMode,
-  providerConnected = false,
+  executionReady = false,
   submitting = false,
   submitError = null,
   onChange,
@@ -44,7 +44,7 @@ export function GuidanceComposerPanel({
   const disclosureMeta = DISCLOSURE_CLASS_META[validation.detectedDisclosureClass];
   const canExecute =
     workspaceMode === WorkspaceMode.LIVE_BACKEND &&
-    providerConnected &&
+    executionReady &&
     validation.valid &&
     !submitting &&
     Boolean(onSubmit);
@@ -80,10 +80,8 @@ export function GuidanceComposerPanel({
           tone={canExecute ? 'verified' : 'neutral'}
           label={
             canExecute
-              ? 'Backend & provider ready'
-              : workspaceMode === WorkspaceMode.LIVE_BACKEND
-                ? 'Execution disabled (provider unavailable or invalid config)'
-                : 'Execution disabled (backend disconnected)'
+              ? 'Ready to submit'
+              : 'Execution unavailable'
           }
           icon={
             canExecute ? (
@@ -131,6 +129,20 @@ export function GuidanceComposerPanel({
           }
           options={CATEGORY_OPTIONS}
         />
+        <Input
+          label="Target model ID (optional)"
+          mono
+          value={config.modelId ?? ''}
+          onChange={(e) => onChange({ ...config, modelId: e.target.value || undefined })}
+        />
+        <label className="flex items-center gap-2 text-xs text-[#CBD5E1]">
+          <input
+            type="checkbox"
+            checked={config.includeWitnessPrinciple}
+            onChange={(e) => onChange({ ...config, includeWitnessPrinciple: e.target.checked })}
+          />
+          Include witness principle in request
+        </label>
       </div>
 
       <Textarea
@@ -210,7 +222,7 @@ export function GuidanceComposerPanel({
           title={
             canExecute
               ? 'Execute paired original, retry, and evidence-guided evaluation against the connected backend.'
-              : 'Correction evaluation requires a connected Python / FastAPI / Z3 backend and inference provider.'
+              : undefined
           }
           leadingIcon={
             canExecute ? (

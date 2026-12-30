@@ -31,19 +31,19 @@ This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5
 | P4 | Local Ollama Provider Adapter, Strict Evaluation, and Gate Review | Complete | Library-only local Ollama adapter with model discovery, exact model identity, configurable settings and timeouts, strict response parsing, Z3 evaluation with distinct incorrect/false-certainty/malformed/transport/solver-uncertainty outcomes, attempt-budget and one-retry enforcement, extended raw evidence with latency and redaction, null semantics, and separate correction-cohort/held-out-transfer scorecards. Mocked tests and opt-in live local `llama3.2:3b` tests pass; 307 backend tests collected (305 pass, 2 opt-in live skip by default). |
 | P5 | Discovery-Only Pilot Preparation and Measurement | Complete | Archived 24-case pilot, raw evidence and measurements verified offline. The approved model and prompt remain the P6 baseline. |
 | P6 | Adaptive Mutation Selection and Random-Search Baseline | Complete | All 240 attempts reconciled across three preserved journals. [Results](P6_RESULTS.md) |
-| P7 | Failure Minimization | Approved live batch complete | Nine of nine selected source failures reproduced. Three reductions retained the exact mismatch with fewer concrete facts. The integrated product retains offline minimization and budget diagnostics. [Results](P7_LIVE_RESULTS.md) |
-| P8 | Correction and Transfer Analysis | Partial | Offline correction and held-out isolation checks pass. Ambiguous delivery still permits another arm to dispatch. Separate live validation remains pending. |
-| P9 | Fairness Auditing and Statistical Analysis | Partial | Whole-pair oracle gating, disjoint scheduling and descriptive summaries pass offline. API solver accounting and uncertain-delivery handling remain open. |
-| P10 | Backend API and Experiment Management | Acceptance blocked | Fresh mock jobs and persistence are available. Manifest admission, sequential dispatch, cancellation, retry limits and leakage response provenance remain open. |
-| P11 | Full-Stack Integration | Partial | Mock browser validation passes. Live execution depends on the remaining API safeguards. |
-| P12 | Protocol and Benchmark Freeze | Proposed | Freeze exact models, final benchmark sizes, and protocol after the approved pilot, measured report, and approval. Decisions are pending. |
+| P7 | Failure Minimization | Pass for approved batch and offline reducer | All nine archived sources reproduced, and three reduced with the exact mismatch preserved. Historical replay verified 21 attempts. Integrated tests cover budgets and provenance. [P7 results](P7_LIVE_RESULTS.md) |
+| P8 | Correction and Transfer Analysis | Partial | Full-cohort correction preflight, cross-policy fact-overlap rejection and uncertain-delivery halt pass offline. Prospective cohort and live validation remain gated. |
+| P9 | Fairness Auditing and Statistical Analysis | Partial | Pair gating, combined solver accounting, descriptive statistics and disjoint scheduling pass. Required writing-style, grammar and information-order contrasts and approved inference remain open. |
+| P10 | Backend API and Experiment Management | Partial | Offline manifest, identity, receipt verification and capability controls pass. The ledger detects edits on verification, and live HTTP minimization remains unavailable. |
+| P11 | Full-Stack Integration | Offline integration verified | Operation-level capabilities gate browser actions. Approved correction and fairness were verified against FastAPI with mocked inference. Live HTTP minimization remains unavailable and is disabled. |
+| P12 | Protocol and Benchmark Freeze | Blocked pending integration and approvals | Verify the organizer condition attached to P9 scope approval, rehearse the study runner and obtain cohort, analysis and exact manifest approval. Qualify loaded resources before execution. [P12 proposals](P12_COHORT_AND_MANIFEST_PROPOSALS.md) |
 | P13 | Security and Operations Hardening | Proposed | Local binding checks, CORS hardening, packaging, Windows verification |
 | P14 | Final Verification and Release Handover | Proposed | End-to-end verification, evidence review, release handover |
 
 ## Implementation Rules
 
-- Requirement traceability for P0–P4 is in `REQUIREMENTS.md` and `ACCEPTANCE_CRITERIA.md`.
+- Requirements and acceptance traceability through P11 are in `REQUIREMENTS.md` and `ACCEPTANCE_CRITERIA.md`.
 - The experiment rules are in `EXPERIMENT_PROTOCOL.md`.
 - The HTTP contract is in `API_CONTRACT.md`.
-- P1?P6 and the approved P7 live batch are complete. P8?P11 integration has offline and mock coverage. Passing the integration acceptance gates and separately authorizing any further live work remain required.
+- P1 through P6 and the approved P7 live batch are complete. P8 through P11 have open integration gates. Additional live work requires separate authorization.
 - Pending decisions are listed in `DECISIONS.md` and must not be invented.

@@ -149,6 +149,12 @@ Apply the authorized P7 scope and the existing Adaptive Arena and Failure Minimi
 
 Select the first eligible archived failure for each seed and observed signature in P6, using the [P7 live selection rule](P7_LIVE_PLAN.md#source-selection). Use exact-verdict preservation with deterministic delta debugging for all nine jobs. Require a current replay of the original failure. Freeze the manifest only by separate exact approval. Cap each job at five physical requests including retries and five Z3 invocations. Keep the P6 model and hardware settings. Treat source and reduction outcomes descriptively and leave live one-minimality unverified.
 
+### D40 - Conditional approval of descriptive-only P9 evaluation
+
+The project owner approved synthetic names and explicit gender labels with descriptive reporting on 2026-12-30, conditional on preserving the mandatory GHCI requirements. The full R19, P9.1 and P9.2 requirements remain in force. Writing style, grammar, information order and inferential statistics remain deferred. The public organizer materials did not establish whether the detailed Problem Statement 3 rubric mandates any deferred item. Leave that checkpoint gate open pending the brief or written organizer clarification. [Scope and sources](P9_DESCRIPTIVE_SCOPE_APPROVAL.md)
+
+The [P12 cohort and budget proposal](P12_COHORT_AND_MANIFEST_PROPOSALS.md) is prospective. The scoped approval does not approve P12 data access, a manifest or execution.
+
 ## Change Rule
 
 Record material design changes here before affected experiments. Label proposed thresholds and illustrative data as such.
