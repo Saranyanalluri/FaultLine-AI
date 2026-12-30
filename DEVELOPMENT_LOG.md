@@ -708,3 +708,5 @@ Addressed all five remaining P8/P9 defects and coordinated retry accounting with
 - Recorded the owner's conditional approval, preserved the original acceptance clauses and documented the unresolved organizer requirement. Prepared offline correction, transfer and fairness cohorts and exact proposed model and solver ceilings. No held-out data was opened and no live inference was executed.
 
 - Authorized a local development checkpoint on the integration branch with full P9 acceptance and organizer compliance pending.
+
+- Rehearsed the proposed P12 budgets offline using deterministic mock cohorts and recorded the trace, hash and read-only resource qualification procedures in [the mock rehearsal](docs/P12_MOCK_REHEARSAL.md). Full P9 and organizer compliance remain pending.
