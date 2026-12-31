@@ -1,6 +1,8 @@
 # FaultLine AI | Project Handover through P6 remediation
 
-## 1. Current Status
+For the final GHCI handover, see [release handover](RELEASE_HANDOVER.md). The record below preserves the earlier P6 remediation snapshot.
+
+## 1. Historical Status
 
 - Frontend phases F0–F12 and backend P0–P5 are complete. P6 underwent offline remediation after the historical apparent partial launch was invalidated. The revised comparison remains pending. See [P6 remediation](P6_REMEDIATION.md).
 - A local FastAPI service exists with `/health`, policy read/validation, and `POST /oracle/verify` endpoints. Z3 is available. P4 adds a library-only local Ollama adapter and Z3 evaluation pipeline; no HTTP inference endpoint or full experiment runner is exposed. Most live-backend experiment actions remain unavailable.

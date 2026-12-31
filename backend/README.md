@@ -1,5 +1,7 @@
 # FaultLine AI Backend
 
+Use the [local release setup](../docs/RELEASE_SETUP.md) for the integrated FastAPI mock demonstration, or the [release handover](../docs/RELEASE_HANDOVER.md) for protected research replay and the separate P12 lane. The older phase notes below preserve backend development history.
+
 Python 3.11 backend for the completed P1 foundation, P2 Z3 oracle, P3
 generation and evidence layer, P4 local Ollama adapter and evaluation layer, and
 prepared P5 discovery-only pilot.

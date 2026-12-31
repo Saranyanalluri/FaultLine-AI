@@ -107,7 +107,7 @@ Playwright Chromium browser QA completed 15/15 tests with 36 screenshots. Intera
 
 ## Independent integration acceptance status
 
-The [final independent integration audit](INTEGRATION_FINAL_AUDIT.md) maps each P7 through P11 criterion to its result. The 51 established independent checks passed. Additional probes found blockers in P8, P10 and P11, and P9 still lacks required contrasts and approved inferential criteria.
+The [final independent integration audit](INTEGRATION_FINAL_AUDIT.md) maps each P7 through P11 criterion to its result. The 51 established independent checks passed. The follow-up audit records remediation of the P8, P10 and P11 boundary issues and successful current-contract verification. Full P9 still lacks required contrasts and approved inferential criteria.
 
 P9.2 retains the multiplicity requirement for a future authorized inferential design. The [experiment protocol](EXPERIMENT_PROTOCOL.md#6-populations-and-analyses) requires inferential outputs to remain unavailable pending approval. Descriptive grouping, null denominators and Wilson utility checks do not complete the inferential gate.
 

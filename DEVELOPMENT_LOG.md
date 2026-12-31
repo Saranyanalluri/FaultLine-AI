@@ -710,3 +710,8 @@ Addressed all five remaining P8/P9 defects and coordinated retry accounting with
 - Authorized a local development checkpoint on the integration branch with full P9 acceptance and organizer compliance pending.
 
 - Rehearsed the proposed P12 budgets offline using deterministic mock cohorts and recorded the trace, hash and read-only resource qualification procedures in [the mock rehearsal](docs/P12_MOCK_REHEARSAL.md). Full P9 and organizer compliance remain pending.
+
+## Local GHCI submission release
+
+- Completed P13 and P14 for the local submission package. Built the production frontend, checked TypeScript, and ran focused Chromium and loopback API smoke checks. Published no artifacts and changed no research evidence.
+- Updated setup, architecture, verified result cards and demo instructions. P8–P11 remain mock-validated, and P12 remains unrun in its separate immutable execution lane. See the [release handover](docs/RELEASE_HANDOVER.md).

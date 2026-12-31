@@ -1,6 +1,6 @@
 # FaultLine AI — Development Roadmap
 
-This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5 pilot and the 240-attempt P6 comparison are complete. The approved P7 minimization batch is complete. P8?P11 still have open integration acceptance gates.
+This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5 pilot and the 240-attempt P6 comparison are complete. The approved P7 minimization batch is complete. P8?P11 are mock-validated within the documented scope. Full P9 acceptance remains open.
 
 ## Frontend Phases (F0–F12)
 
@@ -36,9 +36,9 @@ This roadmap tracks frontend phases F0–F12 and backend phases P0–P14. The P5
 | P9 | Fairness Auditing and Statistical Analysis | Partial | Pair gating, combined solver accounting, descriptive statistics and disjoint scheduling pass. Required writing-style, grammar and information-order contrasts and approved inference remain open. |
 | P10 | Backend API and Experiment Management | Partial | Offline manifest, identity, receipt verification and capability controls pass. The ledger detects edits on verification, and live HTTP minimization remains unavailable. |
 | P11 | Full-Stack Integration | Offline integration verified | Operation-level capabilities gate browser actions. Approved correction and fairness were verified against FastAPI with mocked inference. Live HTTP minimization remains unavailable and is disabled. |
-| P12 | Protocol and Benchmark Freeze | Blocked pending integration and approvals | Verify the organizer condition attached to P9 scope approval, rehearse the study runner and obtain cohort, analysis and exact manifest approval. Qualify loaded resources before execution. [P12 proposals](P12_COHORT_AND_MANIFEST_PROPOSALS.md) |
-| P13 | Security and Operations Hardening | Proposed | Local binding checks, CORS hardening, packaging, Windows verification |
-| P14 | Final Verification and Release Handover | Proposed | End-to-end verification, evidence review, release handover |
+| P12 | Protocol and Benchmark Freeze | Unrun | Exact research manifests are staged privately. Separate approvals, independent custody and loaded resource qualification still gate dispatch. [P12 rehearsal](P12_MOCK_REHEARSAL.md) |
+| P13 | Security and Operations Hardening | Complete for the local release | Loopback and exact CORS checks, locked Windows build and allowlisted packaging. [Release handover](RELEASE_HANDOVER.md) |
+| P14 | Final Verification and Release Handover | Complete for the local release | Production build, focused browser smoke, verified P5?P7 results and a recorded demo workflow. Publication remains owner-controlled. [Demo](SUBMISSION_DEMO.md) |
 
 ## Implementation Rules
 

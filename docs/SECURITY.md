@@ -1,6 +1,10 @@
 # FaultLine AI — Security
 
-## Current Status
+## Local release posture
+
+The GHCI release uses production frontend assets and a loopback FastAPI service with an exact CORS allowlist. Its demonstration provider uses in-process mock transport and in-memory storage. Private evidence, integrity keys and held-out inputs remain outside the release. No public deployment authentication is included. See [release handover](RELEASE_HANDOVER.md).
+
+## Historical P1?P5 security status
 
 The repository contains a React frontend and a Python 3.11 P1–P4 backend with prepared P5 pilot code (`backend/`). P1 includes a local FastAPI service with `/health` and policy read/validation endpoints, server-side env-only configuration, response/export redaction, lockbox isolation, and the Arena snapshot contract. P2 adds the pinned local Z3 oracle (`/oracle/verify`), deterministic lockbox-safe prompts, outcome event types, and attempt accounting. P3 adds seeded synthetic dataset generation, all 14 mutation categories, validation/deduplication/lineage/signatures/manifests, in-memory raw-evidence preservation, protocol freeze checks, and provider access approval rules. P4 adds a library-only local Ollama adapter with model discovery, exact model identity, configurable settings/timeouts, strict response parsing, Z3 evaluation, extended raw evidence with latency, and population scorecards. P5 adds a prepared discovery-only pilot with an approval gate, exact model digest pin, fixed settings, raw-evidence results, and system CPU/RAM sampling; the live pilot has not run. No database, authentication system, HTTP model endpoint, or real API credentials exist in the repository. A static audit of frontend source and build output found no secret values, private keys, source maps, or `.env` files.
 

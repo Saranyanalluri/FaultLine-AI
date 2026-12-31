@@ -21,7 +21,7 @@
   - P2 — Policy, Prompts, and Z3 Oracle (complete, 201/201 passing at phase close)
   - P3 — Experiment Runner and Evidence Preservation (complete, 255/255 passing at phase close)
   - P4 — Local Ollama Provider Adapter, Strict Evaluation, and Gate Review (complete, 307 tests collected: 305 pass and 2 opt-in live tests skip by default; 2/2 live passed when enabled)
-- **Current gates** The approved P7 batch and offline reducer passed. P8 isolation and cohort preflight, P10 receipt and identity controls, and P11 capability and manifest behavior passed offline. The owner conditionally approved [P9 descriptive scope](P9_DESCRIPTIVE_SCOPE_APPROVAL.md). Organizer confirmation remains open. [P12 cohorts and budgets](P12_COHORT_AND_MANIFEST_PROPOSALS.md) are proposals, and execution remains blocked. [Audit and verification results](INTEGRATION_FINAL_AUDIT.md)
+- **Current gates** The approved P7 batch and offline reducer passed. P8 isolation and cohort preflight, P10 receipt and identity controls, and P11 capability and manifest behavior passed offline. The owner conditionally approved [P9 descriptive scope](P9_DESCRIPTIVE_SCOPE_APPROVAL.md). Organizer confirmation remains open. P12 remains unrun. Exact research manifests are staged privately and remain gated. P13 and P14 are complete for the local release. [Release handover](RELEASE_HANDOVER.md) [Audit and verification results](INTEGRATION_FINAL_AUDIT.md)
 
 ## Backend Phase Gates (Upcoming)
 

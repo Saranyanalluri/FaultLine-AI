@@ -1,5 +1,24 @@
 # FaultLine AI — Architecture
 
+## Release data flow
+
+```mermaid
+flowchart LR
+  UI["React dashboard"] --> API["Loopback FastAPI"]
+  API --> Z3["Z3 oracle"]
+  API --> Demo["In-memory fixtures and mock transport"]
+  Research["Approval-bound research runner"] --> Z3
+  Research --> Ollama["Pinned local CPU Ollama"]
+  Research --> Ledger["Private SQLite attempts and receipts"]
+  Ledger --> Summary["Reconciled descriptive results"]
+```
+
+The policy DSL and normalized applicant facts feed dual Z3 queries. A proof classifies the case independently of the model response. Deterministic scored prompts project only permitted inputs. The evaluation layer distinguishes wrong valid decisions, malformed replies, infrastructure errors and solver uncertainty.
+
+The release serves production React assets and a loopback FastAPI API with explicit mock provider provenance. Correction, held-out transfer, fairness and integration paths were mock-validated. The product dispatcher provides exact manifest admission and tamper-evident receipts for separately approved inference. P5?P7 aggregates come from the protected research lane. P12 remains unrun and separate from the demo.
+
+The sections below preserve subsystem design history. See [release handover](RELEASE_HANDOVER.md) for the current operating boundary.
+
 This document separates implemented frontend behavior, the completed P1
 backend foundation, the completed P2 Z3 oracle, the completed P3
 generation/evidence layer, the completed P4 local adapter/evaluation layer, and
