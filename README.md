@@ -1,21 +1,25 @@
-# FaultLine AI
+# FaultLine AI · GHCI ’27 PS3
 
-FaultLine AI stress-tests GenAI reasoning on synthetic scholarship eligibility decisions for GHCI 2027 Problem Statement 3, Break the Machine. Z3 independently labels each case eligible, ineligible, undetermined or inconsistent. Stress Lab finds and investigates individual failures. Arena compares models on identical solver-verified cases. The discovery research below compares **search strategies** on one model.
+**Break the Machine** · Prototype submission for synthetic scholarship reasoning
 
-| Verified research | Result |
+A model can write a convincing scholarship recommendation while missing a contradiction in the application. FaultLine AI makes that failure inspectable. It generates synthetic cases, asks a real GenAI model for a verdict in the research lane, and compares the reply with an independent Z3 oracle. A reviewer can inspect the conflicting facts, classify the failure and see whether removing facts preserves the same error.
+
+**Release:** `d4e48e083da4c6a3ccea600ead27d3c0a0b2728a`. The submission documents describe the published prototype and its verified research. Reviewer access may require a repository invitation. [Release commit](https://github.com/Saranyanalluri/FaultLine-AI/commit/d4e48e083da4c6a3ccea600ead27d3c0a0b2728a)
+
+## What was measured
+
+| Experiment | Live-verified result |
 | --- | --- |
-| P5 · Discovery pilot | 17/24 correct decisions, seven valid wrong decisions |
-| P6 · Adaptive vs random | 31/120 vs 30/120 reasoning breaks. Both strategies found three distinct signatures. No consistent adaptive advantage was observed across the three seeds. |
-| P7 · Failure minimization | 9/9 archived failures reproduced. Three shrank from two concrete facts to one with the same Z3/model mismatch. One-minimality remains unverified. |
+| P5 · Pilot | 17/24 correct on synthetic scholarship decisions with local `llama3.2:3b`. |
+| P6 · Search comparison | Adaptive 31/120 and random 30/120 reasoning breaks. Both found three signatures. No consistent adaptive advantage across seeds. |
+| P7 · Minimization | 9/9 selected failures reproduced. 3/9 reduced from two concrete fact entries to one with the same exact Z3/model mismatch. |
 
-These are descriptive results for the pinned local `llama3.2:3b`, one synthetic scholarship policy suite and CPU-first Windows execution. For denominators and scope, see [research results](docs/RELEASE_RESULTS.md).
+**Prototype demonstration.** A real local FastAPI service and real Z3 power the demo. P8–P11 workflow tests and on-screen model replies use controlled mocks. Correction, transfer and fairness visuals are illustrative. P12 is deferred and unrun. Full P9 acceptance remains pending. [Research results and limits](docs/ghci27/RESEARCH_RESULTS.md)
 
-**P8–P11** correction, transfer, fairness and integration functionality was validated offline with controlled mock inference. Those demonstrations are illustrative. Live HTTP minimization is unavailable. **P12 research is unrun.** The frozen operational artifacts and approvals for a separate P12 lane remain local. Full P9 acceptance and detailed organizer compliance remain pending.
+## Review the prototype
 
-## Run the local demo
+1. Follow the [Windows setup and reproducibility guide](docs/ghci27/STARTUP.md) to run the pinned prototype.
+2. Follow the [4m30s demo script](docs/ghci27/DEMO_SCRIPT.md) for the failure, reduction and correction story.
+3. Review the [architecture and GenAI integration](docs/ghci27/ARCHITECTURE.md), [presentation content](docs/ghci27/SLIDE_CONTENT.md), and the [submission checks](docs/ghci27/STARTUP.md#submission-checks).
 
-Use Python 3.11, npm 10+ and Node.js `^20.19.0 || >=22.12.0`. Docker and Ollama are optional for the mock demo. Use [Windows setup and production build instructions](docs/RELEASE_SETUP.md). The demo binds the browser and API to loopback, uses in-memory synthetic data and does not call a model server.
-
-- [Architecture and data boundaries](docs/ARCHITECTURE.md)
-- [Demo workflow and narration](docs/SUBMISSION_DEMO.md)
-- [Security, reproducibility and handover](docs/RELEASE_HANDOVER.md)
+FaultLine AI is a local research prototype. It uses synthetic applicant data and is unsuitable for making real scholarship award decisions.
